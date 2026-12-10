@@ -14,24 +14,16 @@ def export_chunks(
     reuse_stored: bool = True,
     batch_size: int = 500,
 ) -> Iterator[Chunk]:
-    """Drives one full export: adapter.iter_chunks() -> metadata mapping ->
-    embedding fill-in, yielding fully-populated Chunks for the snapshot
-    writer. Nothing here calls an LLM or does anything expensive beyond the
-    embedding step itself — pure iteration and lookups ("cheap first").
+    """Drives one full export: iter_chunks() -> metadata mapping ->
+    embedding fill-in, yielding populated Chunks for the snapshot writer.
 
-    `metadata_map` is validated here (once), *not* inside the generator
-    below: this function is intentionally not itself a generator (no
-    `yield` in its own body), specifically so validate_metadata_map() runs
-    the moment export_chunks() is called, not deferred until whoever gets
-    the returned iterator starts actually consuming it. A generator
-    function's body doesn't execute at all until first iterated — if
-    export_chunks were a generator directly, a bad metadata_map would raise
-    nothing until some arbitrary later point, possibly never, if the
-    caller never actually loops over the result.
+    This function isn't itself a generator (no `yield` in its body), so
+    validate_metadata_map() runs the moment it's called rather than being
+    deferred until the returned iterator is first consumed.
     """
     validate_metadata_map(metadata_map)
-    # Asking the adapter for embeddings it'll immediately be discarded
-    # would be wasted I/O — with_embeddings tracks reuse_stored exactly.
+    # with_embeddings tracks reuse_stored — no point fetching embeddings
+    # that would just be discarded.
     chunks = adapter.iter_chunks(collection, batch_size=batch_size, with_embeddings=reuse_stored)
     return _export_chunks(chunks, metadata_map, embedder, reuse_stored)
 

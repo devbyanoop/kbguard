@@ -12,23 +12,16 @@ from kbguard.models import Chunk, Finding, Severity, compute_fingerprint
 if TYPE_CHECKING:
     from datasketch import MinHash
 
-# Nearest neighbors examined per chunk before filtering by threshold. At
-# this corpus size it covers every other chunk anyway; at real scale it
-# bounds the ANN search cost without needing to be configurable yet — no
-# current corpus has more than 50 mutual near-duplicates of one chunk.
+# Nearest neighbors examined per chunk before thresholding — bounds ANN
+# search cost; no current corpus has more than 50 mutual near-duplicates.
 _ANN_TOP_K = 50
 
 
 class DuplicatesCheckError(Exception):
     """Raised when near-duplicate detection needs `faiss`/`datasketch`
     (the `dedup` extra) and it isn't installed. Exact-duplicate detection
-    (plain text-hash matching, no extra needed) always works regardless —
-    confirmed by hand with a real clean-venv install of just
-    `kbguard[chroma]`: the exact path never touches either library, only
-    the near-duplicate path does, so this is raised lazily, right where
-    it's actually needed, not at module import time (which used to crash
-    `kbguard scan` outright the instant *any* check tried to import this
-    module, before the check even ran, let alone needed faiss for real)."""
+    (text-hash matching) always works without it — this is raised lazily
+    where it's actually needed, not at module import time."""
 
 
 class _UnionFind:
@@ -91,14 +84,9 @@ def _exact_duplicate_clusters(chunks: dict[str, Chunk]) -> list[list[str]]:
 
 
 def _word_minhash(text: str, num_perm: int = 128) -> "MinHash":
-    # Word-set Jaccard (unigrams), not literal multi-word "shingles" as the
-    # spec names them: tested against the example corpus's real reworded
-    # near-duplicate pair, word trigrams scored 0.0 Jaccard (a handful of
-    # synonym substitutions invalidates nearly every trigram), which would
-    # have made the duplicates check unable to find that exact seeded
-    # problem. Word-set Jaccard scored ~0.47 for the same pair with a
-    # ~12x margin over unrelated text — see config.py's minhash_jaccard
-    # default and docs/guide/checks/duplicates.md for the full comparison.
+    # Word-set Jaccard (unigrams), not word trigrams — trigrams scored 0.0
+    # on a reworded near-duplicate pair (synonym swaps break nearly every
+    # trigram); word-set Jaccard scored ~0.47 with good margin over unrelated text.
     try:
         from datasketch import MinHash
     except ImportError as exc:
@@ -118,12 +106,9 @@ def _near_duplicate_clusters(
     jaccard_threshold: float,
     exclude_ids: set[str],
 ) -> list[list[str]]:
-    # Chunks already reported as exact duplicates are excluded entirely
-    # from near-duplicate detection, rather than deduplicating overlapping
-    # findings after the fact — simpler, and an exact-duplicate pair would
-    # trivially pass both near-duplicate thresholds anyway (cosine=1.0,
-    # jaccard=1.0), so without this exclusion every exact pair would be
-    # reported twice.
+    # Exact duplicates are excluded upfront rather than deduplicated after
+    # — they'd trivially pass both near-duplicate thresholds and get
+    # reported twice otherwise.
     candidate_ids = [cid for cid in chunks if cid not in exclude_ids and cid in vectors_by_id]
     if len(candidate_ids) < 2:
         return []
@@ -160,12 +145,10 @@ def _near_duplicate_clusters(
                 continue
             seen_pairs.add(pair_key)
 
-            # Both signals required — cosine alone would flag same-topic,
-            # differently-worded chunks as duplicates (see config.py /
-            # docs/guide/checks/duplicates.md for the measured false-
-            # positive case this specifically guards against: a stale-
-            # version pair scored 0.852 word-Jaccard, since only one word
-            # differs, but only 0.707 cosine, correctly excluding it here).
+            # Both signals required — cosine alone flags same-topic,
+            # differently-worded chunks as duplicates. A stale-version pair
+            # scoring 0.852 Jaccard but only 0.707 cosine is correctly
+            # excluded by requiring both.
             if minhashes[chunk_id].jaccard(minhashes[other_id]) >= jaccard_threshold:
                 uf.union(chunk_id, other_id)
                 paired_ids.add(chunk_id)
@@ -178,16 +161,10 @@ def _near_duplicate_clusters(
 
 
 def _build_finding(chunks: dict[str, Chunk], cluster: list[str], duplicate_type: str, base_severity: Severity) -> Finding:
-    # Walrus, not a plain filtered comprehension: mypy can't narrow
-    # `chunks[cid].source` from `str | None` to `str` across two separate
-    # attribute accesses (the `if` clause and the set expression) even
-    # though they evaluate the same dict lookup — binding it once to `s`
-    # lets the narrowing carry through.
+    # Walrus so mypy can narrow `str | None` to `str` once, across both uses.
     sources = sorted({s for cid in cluster if (s := chunks[cid].source) is not None})
-    # "error" regardless of the configured base severity when duplicates
-    # span different sources — spec calls this out as specifically more
-    # significant (real copy-pasted content) than duplicates within one
-    # document, so it isn't just "whatever the user set severity to".
+    # Duplicates across sources are always "error" — more significant
+    # (real copy-pasted content) than duplicates within one document.
     severity: Severity = "error" if len(sources) >= 2 else base_severity
 
     message = f"{len(cluster)} chunks are {duplicate_type} duplicates"

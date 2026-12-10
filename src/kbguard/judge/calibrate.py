@@ -7,11 +7,8 @@ from typing import Any
 from kbguard.checks.base import JudgeLike
 
 # A calibration row is deliberately generic, not tied to the
-# contradictions check's own {"conflict": bool, ...} schema — spec
-# section 10's judge contract is shared by contradiction confirmation
-# today and future metric plugins, so a calibration label records which
-# JSON key of the judge's own response holds its decision ("key"), not a
-# hardcoded field name:
+# contradictions check's {"conflict": bool, ...} schema — it records
+# which JSON key of the judge's response holds its decision ("key"):
 #   {"prompt": str, "schema_hint": str, "key": str, "human_label": Any}
 
 
@@ -27,10 +24,8 @@ class CalibrationResult:
 def calibrate(labels_path: Path, judge: JudgeLike, out_path: Path) -> CalibrationResult:
     """Scores every row of a human-labeled calibration set with the judge,
     reports plain agreement and Cohen's kappa, and writes the result to
-    `out_path` (spec: `.kbguard/calibration.json`) as a side effect —
-    `calibrate` is the only thing that writes this file; `eval` only
-    ever reads it (judge/client.py's own docstring, and this file's,
-    agree on that boundary so `eval` never re-derives kappa itself).
+    `out_path` (.kbguard/calibration.json). `calibrate` is the only thing
+    that writes this file; `eval` only ever reads it.
     """
     rows = _load_labels(labels_path)
     if not rows:
@@ -64,26 +59,16 @@ def _load_labels(labels_path: Path) -> list[dict[str, Any]]:
 
 
 def _cohen_kappa(human_labels: list[Any], judge_labels: list[Any]) -> float:
-    # sklearn, not a hand-rolled formula -- this is exactly the kind of
-    # statistic where a library implementation is more trustworthy than a
-    # quick derivation (verified: 1.0 for identical label lists, 0.0 for
-    # chance-level agreement, confirmed by hand against sklearn directly
-    # before trusting it).
     import math
 
     from sklearn.metrics import cohen_kappa_score
 
-    # NaN replaced by hand, not via sklearn's own replace_undefined_by
-    # kwarg (added in scikit-learn 1.9, which dropped Python 3.10 support
-    # -- confirmed against scikit-learn's own changelog: no release both
-    # supports 3.10 and has this parameter, and this project supports
-    # 3.10+). Confirmed by hand that sklearn's un-patched default (NaN)
-    # only occurs when kappa is mathematically undefined (e.g. every
-    # human label is identical, making the chance-agreement term 1.0) --
-    # identical end result to passing the kwarg, just computed after the
-    # call instead of inside it. 0.0 reads as "no measurable agreement
-    # beyond chance," a safer default for a gate than a NaN silently
-    # flowing into calibration.json.
+    # NaN replaced by hand rather than sklearn's replace_undefined_by
+    # kwarg — that needs scikit-learn 1.9+, which drops Python 3.10
+    # support, and this project supports 3.10+. NaN only occurs when
+    # kappa is mathematically undefined (e.g. every human label
+    # identical); 0.0 is a safer gate default than a NaN reaching
+    # calibration.json.
     kappa = float(cohen_kappa_score(human_labels, judge_labels))
     return 0.0 if math.isnan(kappa) else kappa
 

@@ -11,12 +11,10 @@ _STANDARD_FIELDS = ("source", "position", "version", "updated_at", "title")
 
 
 class MetadataMappingError(Exception):
-    """Raised for a metadata_map problem that's a real configuration
-    mistake — an unknown target field, or a value that can't be coerced to
-    the type a field expects. NOT raised for a path that's simply absent
-    from a given chunk's metadata; that's ordinary, expected real-world data
-    incompleteness, left for chunking_damage's "missing metadata" rule to
-    report as a finding, not a crash here."""
+    """Raised for a real config mistake — unknown target field, or a value
+    that can't be coerced. Not raised for a path simply absent from a
+    chunk's metadata; that's left for chunking_damage's "missing
+    metadata" rule to report, not a crash here."""
 
 
 def validate_metadata_map(mapping: dict[str, str]) -> None:
@@ -34,10 +32,9 @@ def validate_metadata_map(mapping: dict[str, str]) -> None:
 def apply_metadata_map(chunk: Chunk, mapping: dict[str, str]) -> Chunk:
     """Fill Chunk's standard fields from its own `metadata` dict, per
     mapping (e.g. {"updated_at": "meta.last_modified"}). Returns a new
-    Chunk — chunks are treated as immutable data flowing through the
-    ingest pipeline, not mutated in place. Assumes `mapping` already passed
-    validate_metadata_map(); doesn't re-check it here, since this runs
-    once per chunk and the check only needs to happen once per scan.
+    Chunk (immutable pipeline). Assumes `mapping` already passed
+    validate_metadata_map() — not re-checked here since this runs once
+    per chunk, not once per scan.
     """
     updates: dict[str, Any] = {}
     for field_name, path in mapping.items():

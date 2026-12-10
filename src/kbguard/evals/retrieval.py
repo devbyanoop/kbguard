@@ -19,23 +19,17 @@ def evaluate_retrieval(
     embedder: Callable[[str], list[float]],
 ) -> list[EvalResult]:
     """hit@k/recall@k/precision@k/MRR@k/nDCG@k against a golden set, using
-    the *live* adapter's search (not the snapshot) with the same embedding
-    model the snapshot itself was built with — a golden question's
-    embedding has to live in the same vector space as the chunks it's
-    being compared against.
+    the live adapter's search (not the snapshot) with the same embedding
+    model the snapshot was built with, so vectors share the same space.
 
-    One EvalResult per (question, metric, k) — aggregating e.g. every
-    "recall@5" result into a single mean recall@5 is left to whatever
-    consumes this list (a report/summary step), not this function's job.
+    One EvalResult per (question, metric, k) — aggregating is left to
+    whatever consumes this list.
 
     `cause` and `passed` are shared across all 5 metrics at a given
-    (question, k): they all answer the same underlying question — was an
-    expected chunk actually surfaced in the top k? — just as different
-    numbers. `cause` reads Week 2's own check findings (spec's `content`
-    vs `retrieval` distinction only means anything with that link): a
-    miss where an expected chunk is missing from the snapshot or already
-    flagged by a check is `content`'s fault, not the search/embedding
-    pipeline's.
+    (question, k) since they all answer the same question: was an
+    expected chunk surfaced in the top k? `cause` checks the check
+    findings too — a miss is `content`'s fault, not retrieval's, if the
+    expected chunk is missing or already flagged.
     """
     known_chunk_ids = {c.id for c in snapshot.chunks()}
     flagged_chunk_ids = {cid for finding in snapshot.findings() for cid in finding.chunk_ids}
@@ -80,10 +74,8 @@ def _cause(
 ) -> Literal["content", "retrieval", "generation", "none"]:
     if passed:
         return "none"
-    # A miss is "content"'s fault if *any* expected chunk is simply gone
-    # from the collection, or already flagged by a Week 2 check — in
-    # either case, fixing retrieval wouldn't have helped; the content
-    # itself needs fixing first.
+    # "content"'s fault if any expected chunk is gone from the collection
+    # or already flagged — fixing retrieval wouldn't have helped either way.
     if any(cid not in known_chunk_ids or cid in flagged_chunk_ids for cid in expected):
         return "content"
     return "retrieval"

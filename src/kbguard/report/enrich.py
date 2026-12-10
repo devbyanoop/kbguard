@@ -1,9 +1,7 @@
-"""Turns a flat `list[Finding]` into what each of the report's three
-audiences actually needs — resolved source/snippet for an engineer who has
-to go fix something, a plain-language verdict for a decision-maker, and a
-health-over-time view for someone evaluating whether a change helped.
-Kept as pure functions, independent of Jinja, so each is testable without
-rendering any HTML.
+"""Turns a flat `list[Finding]` into what the report's audiences need:
+resolved source/snippet for an engineer, a plain-language verdict for a
+decision-maker, and a health-over-time view. Pure functions, independent
+of Jinja, so each is testable without rendering HTML.
 """
 
 from collections import Counter
@@ -14,9 +12,8 @@ from kbguard.report.results import ScanResults
 
 _SNIPPET_MAX_CHARS = 150
 
-# Severity carries the same meaning everywhere in kbguard (error > warn >
-# info) — this is the one place that order is made explicit as a sort key,
-# since neither Finding nor the report template otherwise encodes it.
+# error > warn > info — the one place this order is made explicit as a
+# sort key, since neither Finding nor the template otherwise encodes it.
 _SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
 
 _PLAIN_CHECK_LABELS = {
@@ -38,10 +35,9 @@ def _snippet(text: str) -> str:
 
 def resolve_chunks(chunk_ids: list[str], chunks_by_id: dict[str, Chunk]) -> list[dict[str, Any]]:
     """Looks a finding's bare chunk ids up against the snapshot's real
-    chunks, so the report can show a title/source/snippet instead of an
-    opaque id a reader has no way to act on. `chunks_by_id` can be empty
-    (report.html.j2's own fallback path) -- an unresolved id still renders,
-    just without the extra context, rather than failing."""
+    chunks, so the report shows a title/source/snippet instead of an
+    opaque id. `chunks_by_id` can be empty — an unresolved id still
+    renders, just without the extra context."""
     resolved = []
     for cid in chunk_ids:
         chunk = chunks_by_id.get(cid)
@@ -61,8 +57,7 @@ def resolve_chunks(chunk_ids: list[str], chunks_by_id: dict[str, Chunk]) -> list
 
 def suggested_action(finding: Finding) -> str:
     """One sentence telling an engineer what to actually do, per check
-    and (for chunking_damage) per rule -- the report's biggest previous
-    gap was telling you *what* was found and never *what to do about it*."""
+    and (for chunking_damage) per rule."""
     if finding.check == "duplicates":
         kind = finding.evidence.get("duplicate_type", "duplicate")
         return (
@@ -111,13 +106,9 @@ def enrich_findings(findings: list[Finding], chunks_by_id: dict[str, Chunk]) -> 
 
 def group_by_check(enriched: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
     """Groups an already severity-sorted `enrich_findings()` result by
-    check name, then orders the groups themselves by their own most severe
-    finding first -- a check with real errors should appear before one
-    with only warnings, not alphabetically. Done here in Python, not via
-    Jinja's groupby filter, since `enriched`'s elements are plain dicts
-    mixing a dict key ('finding') with a dataclass attribute access
-    (`.check`/`.severity`) that groupby's own dotted-path resolution
-    wasn't worth relying on sight-unseen."""
+    check name, then orders groups by their own most severe finding first
+    — not alphabetically. Done here in Python, not Jinja's groupby, since
+    `enriched`'s elements mix a dict key with dataclass attribute access."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in enriched:
         groups.setdefault(item["finding"].check, []).append(item)
@@ -158,12 +149,9 @@ def top_findings(enriched: list[dict[str, Any]], limit: int = _TOP_FINDINGS_LIMI
 
 def history_summary(history: list[ScanResults]) -> list[dict[str, Any]]:
     """One row per past scan of this collection, oldest first — built
-    entirely from `results.json` files that already exist on disk from
-    every prior `kbguard scan`/`report`/`eval` run; no new tracking
-    mechanism needed to answer "is this getting better or worse over
-    time." `history` includes the scan currently being rendered too
-    (its results.json is written before render_html is ever called, in
-    every caller), so it's always the last row here."""
+    from results.json files already on disk. `history` includes the scan
+    currently being rendered too (its results.json is written before
+    render_html is called), so it's always the last row here."""
     return [
         {
             "snapshot_id": r.snapshot.id,

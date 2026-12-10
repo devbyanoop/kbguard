@@ -6,11 +6,8 @@ from kbguard.models import EvalResult
 
 class Metric(Protocol):
     """Same Protocol pattern as Check/VectorStoreAdapter — structural
-    typing, no base-class coupling. ragas_plugin.py and
-    deepeval_plugin.py both satisfy this without inheriting from
-    anything, which is the actual proof the Protocol is plugin-shaped,
-    not accidentally tied to one library's call conventions.
-    """
+    typing. ragas_plugin.py and deepeval_plugin.py both satisfy this
+    without inheriting from anything."""
 
     name: str
 

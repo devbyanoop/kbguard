@@ -5,33 +5,20 @@ from kbguard.models import Chunk
 
 
 class AdapterConnectionError(Exception):
-    """Raised when an adapter can't actually reach/authenticate to its
-    store — wrong host/port, server down, bad credentials — as opposed to
-    a missing config *value* (that's a plain `ValueError`, raised before
-    any real call is attempted) or a missing *env var* (`ConfigError`).
-    Every adapter wraps its own client library's real connection failure
-    into this one shared type specifically so `cli.py` can print one clean
-    message for it; without this, a bad password or an unreachable host
-    surfaces as a full raw traceback from psycopg/qdrant_client/pinecone's
-    own exception types, confirmed by hand before this existed."""
+    """Can't reach or authenticate to the store (bad host, down, bad creds).
+    Not a config error (ValueError) or missing env var (ConfigError) —
+    wraps the client library's own exception so cli.py can show one clean
+    message instead of a raw traceback."""
 
 
 class VectorStoreAdapter(Protocol):
-    """The only contract kbguard knows about a vector store. Everything
-    downstream (ingest, checks, evals) works on the `Chunk` records this
-    produces — never on a store-specific client — which is what makes any
-    vector store pluggable.
-    """
+    """The only contract kbguard knows about a vector store — downstream
+    code works on `Chunk` records, never a store-specific client."""
 
     name: str
 
-    # "full": iter_chunks() genuinely walks the entire collection (every
-    # native adapter). "sampled": it can't — the wrapped store exposes no
-    # enumeration API at all, only similarity search, so iter_chunks()
-    # approximates coverage via search-based sampling instead (so far,
-    # only bridge_langchain.py). SnapshotWriter records this verbatim into
-    # the snapshot manifest, so nothing downstream can mistake a sampled
-    # scan for a complete one.
+    # "full": iter_chunks() walks the whole collection. "sampled": the store
+    # has no enumeration API, so it approximates via search (bridge_langchain.py).
     iteration_mode: Literal["full", "sampled"]
 
     def connect(self, **settings: Any) -> None: ...
@@ -46,10 +33,8 @@ class VectorStoreAdapter(Protocol):
         batch_size: int = 500,
         with_embeddings: bool = True,
     ) -> Iterator[Chunk]:
-        """Must page through the *entire* collection without ever holding it
-        all in memory at once — implementations page internally (keyset or
-        cursor-based, store-dependent) and yield one Chunk at a time.
-        """
+        """Pages through the whole collection, yielding one Chunk at a time —
+        never holds the full set in memory."""
         ...
 
     def search(
@@ -59,12 +44,6 @@ class VectorStoreAdapter(Protocol):
         k: int,
         filters: dict[str, Any] | None = None,
     ) -> list[tuple[Chunk, float]]:
-        """Results are returned **best-match-first**; callers rely on this
-        ordering, not on the numeric score. Scores only need to be
-        comparable *within a single call* — never across two different
-        adapters, two different collections, or against some assumed
-        absolute scale (a Chroma distance and a Qdrant similarity are not
-        the same kind of number, and callers must not assume either
-        direction — lower-is-better or higher-is-better — holds generically).
-        """
+        """Best-match-first. Scores are only comparable within one call —
+        not across adapters/collections, and not on an assumed scale."""
         ...

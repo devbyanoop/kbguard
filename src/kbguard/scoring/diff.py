@@ -17,12 +17,9 @@ class DiffResult:
     new_findings: list[Finding]  # every new finding, including suppressed ones -- never silently hidden
     resolved_findings: list[Finding]
     metric_deltas: dict[str, float]  # current mean - baseline mean, per metric name
-    # Not in the architecture spec's own shape sketch, added because the
-    # spec's own design note requires it: "a suppressed fingerprint ...
-    # should still appear in the diff output as suppressed, not silently
-    # vanish" — this is how a caller tells which of new_findings were
-    # suppressed without mutating Finding itself (a model shared by every
-    # check, not diff-specific).
+    # A suppressed fingerprint still appears in new_findings (for
+    # visibility) rather than vanishing — this is how a caller tells which
+    # ones were suppressed without mutating Finding itself.
     suppressed_fingerprints: set[str] = field(default_factory=set)
 
 
@@ -48,13 +45,11 @@ def diff_snapshots(
     current_eval_results: list[EvalResult] | None = None,
 ) -> tuple[DiffResult, int]:
     """Compares two snapshots and decides whether this is a passing or
-    failing check — spec section 12, as fixed (the single
-    `--against <baseline> [--snapshot <new>]` CLI form).
+    failing check.
 
-    "New" and "resolved" are nothing fuzzier than a set difference over
-    `Finding.fingerprint` — this is the concrete payoff of fingerprints
-    being stable across re-scans of unchanged content (models.py's
-    `compute_fingerprint`).
+    "New" and "resolved" are a plain set difference over
+    `Finding.fingerprint` — the payoff of fingerprints staying stable
+    across re-scans of unchanged content.
     """
     baseline_by_fp = {f.fingerprint: f for f in baseline.findings() if f.fingerprint}
     current_by_fp = {f.fingerprint: f for f in current.findings() if f.fingerprint}
@@ -109,10 +104,8 @@ def _exit_code(result: DiffResult, fail_on: FailOnConfig, suppressed_among_new: 
 
     if fail_on.new_findings is not None:
         threshold = _SEVERITY_ORDER[fail_on.new_findings.severity]
-        # Suppressed fingerprints never count toward this gate — spec:
-        # "a suppressed finding ... shouldn't count toward
-        # fail_on.new_findings" — but they're still in result.new_findings
-        # for visibility, counted here only for the pass/fail decision.
+        # Suppressed fingerprints stay in result.new_findings for
+        # visibility but never count toward this gate.
         counted = sum(
             1
             for f in result.new_findings

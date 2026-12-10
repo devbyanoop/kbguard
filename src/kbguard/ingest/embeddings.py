@@ -8,21 +8,15 @@ from kbguard.models import Chunk
 
 class EmbeddingError(Exception):
     """Raised when the configured embedding provider's library isn't
-    installed — names the exact extra to install, same pattern as
-    ConfigError/RegistryError/MetadataMappingError elsewhere in the
-    codebase."""
+    installed — names the exact extra to install."""
 
 
 def get_embedder(config: EmbeddingsConfig) -> Callable[[str], list[float]]:
     """Returns a text -> vector function for the configured provider/model.
 
-    Deliberately returns a *function*, not a loaded model: the actual model
-    (for sentence-transformers) is loaded lazily, on first real use inside
-    that returned function — not here. If every chunk in a scan already has
-    a stored embedding (embed_chunk below never calls this function at
-    all), the model is never loaded, and a library that isn't installed is
-    never even imported. "Don't pay for what you don't use" applies to
-    model-loading time (can be seconds) as much as to the import itself.
+    Deliberately returns a function, not a loaded model — the model loads
+    lazily on first real use. If every chunk already has a stored
+    embedding, embed_chunk never calls this, so nothing is ever loaded.
     """
     if config.provider == "sentence-transformers":
         return _sentence_transformers_embedder(config.model)
@@ -66,10 +60,9 @@ def _litellm_embedder(model_name: str) -> Callable[[str], list[float]]:
 
 
 def embed_chunk(chunk: Chunk, embedder: Callable[[str], list[float]], reuse_stored: bool) -> Chunk:
-    """Applies the reuse-or-recompute *policy* — separate from get_embedder,
-    which only knows how to compute a vector for text, not when to bother.
-    Returns the same Chunk instance (not a copy) when reusing, same
-    immutable-pipeline convention as ingest/metadata.py.
+    """Applies the reuse-or-recompute policy, separate from get_embedder,
+    which only knows how to compute a vector, not when to bother. Returns
+    the same Chunk instance when reusing (immutable-pipeline convention).
     """
     if reuse_stored and chunk.embedding is not None:
         return chunk

@@ -5,9 +5,8 @@ from typing import Any
 
 from kbguard.models import Chunk
 
-# Deterministic seed: sampling coverage should be reproducible between two
-# scans of an unchanged collection (so a `diff` isn't just sampling noise),
-# not a source of real randomness — this is sampling, not security.
+# Deterministic so two scans of an unchanged collection sample the same way
+# (a `diff` shouldn't see sampling noise). Not used for security.
 _RANDOM_SEED = 0
 
 
@@ -18,35 +17,22 @@ def _require_setting(settings: dict[str, Any], key: str) -> Any:
 
 
 def _stable_id(page_content: str, metadata: dict[str, Any]) -> str:
-    # Used only when the wrapped store's own Document.id is None (common —
-    # many LangChain VectorStore implementations never set it). Content-
-    # based, not random, so the same chunk gets the same id across two
-    # separate scans; two genuinely distinct chunks that happen to share
-    # identical text and metadata would collide, which is an accepted,
-    # documented gap, not a silently-assumed-safe one.
+    # Fallback when the wrapped store's Document.id is None. Content-based
+    # so the same chunk gets the same id across scans; two distinct chunks
+    # with identical text+metadata would collide (accepted gap).
     payload = page_content + repr(sorted(metadata.items()))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 class LangChainBridgeAdapter:
-    """Wraps a LangChain VectorStore instance the client already has,
-    instead of connecting to a store natively. langchain_core.vectorstores
-    .VectorStore (checked against the installed library, not assumed)
-    exposes no "iterate everything" or "count" method at all — only
-    similarity search — so this adapter is deliberately less complete than
-    the native ones: iter_chunks() approximates coverage via search-based
-    sampling, reported honestly as iteration_mode = "sampled" (see
-    adapters/base.py), and count() refuses to report a number it has no
-    way to verify, rather than guessing.
+    """Wraps an existing LangChain VectorStore instead of connecting
+    natively. VectorStore exposes no "iterate everything" or "count" API,
+    only similarity search — so iter_chunks() approximates coverage via
+    sampling (iteration_mode="sampled") and count() refuses to guess.
 
-    A further real gap, worth naming explicitly: none of VectorStore's
-    search methods return a hit's own embedding vector, so every Chunk
-    this adapter produces has embedding=None regardless of the
-    with_embeddings argument — unlike every native adapter, which returns
-    real stored vectors. A caller relying on `embeddings.reuse_stored`
-    will recompute every chunk's embedding through the configured model
-    instead, which is a real cost difference worth knowing about, not a
-    bug in how `with_embeddings` is honored here.
+    Also: no search method returns embedding vectors, so every Chunk here
+    has embedding=None regardless of with_embeddings — callers relying on
+    `embeddings.reuse_stored` will recompute instead of reusing.
     """
 
     name = "bridge_langchain"
@@ -61,14 +47,11 @@ class LangChainBridgeAdapter:
 
     def connect(self, **settings: Any) -> None:
         self._vectorstore = _require_setting(settings, "vectorstore")
-        # Needed to generate the random probe vectors iter_chunks() uses to
-        # sample beyond whatever sample_queries covers — there's no API on
-        # a generic VectorStore to ask its own embedding dimension.
+        # No generic API to ask a VectorStore its embedding dimension, so
+        # it's needed explicitly to generate random probe vectors.
         self._embedding_dim = _require_setting(settings, "embedding_dim")
-        # Real queries a human knows are representative of this
-        # collection's content sample far better than random vectors do —
-        # optional, but strongly recommended; see docs/guide/adapters/
-        # bridge-langchain.md.
+        # Optional but recommended — real queries sample far better than
+        # random probe vectors. See docs/guide/adapters/bridge-langchain.md.
         self._sample_queries = settings.get("sample_queries", [])
         self._probe_count = settings.get("probe_count", 20)
         self._collection_name = settings.get("collection", "default")
@@ -79,9 +62,7 @@ class LangChainBridgeAdapter:
         return self._vectorstore
 
     def collections(self) -> list[str]:
-        # One already-constructed VectorStore instance is already scoped
-        # to whatever single collection/index it was built against — there
-        # is no "list every collection this client has" operation to call.
+        # The VectorStore instance is already scoped to one collection/index.
         return [self._collection_name]
 
     def count(self, collection: str) -> int:
@@ -108,10 +89,8 @@ class LangChainBridgeAdapter:
                 seen_ids.add(chunk.id)
                 yield chunk
 
-        # Beyond the (optional) human-provided sample_queries, probe with
-        # random unit-ish vectors in the embedding space to pick up content
-        # those specific queries wouldn't surface — still not a guarantee
-        # of full coverage, just a broader, documented sample.
+        # Beyond sample_queries, probe with random vectors to broaden
+        # coverage — still just a sample, not a guarantee.
         assert self._embedding_dim is not None  # guaranteed by connect()
         rng = random.Random(_RANDOM_SEED)
         for _ in range(self._probe_count):
@@ -134,14 +113,9 @@ class LangChainBridgeAdapter:
             raise NotImplementedError("LangChainBridgeAdapter.search() doesn't support filters yet")
 
         vectorstore = self._require_vectorstore()
-        # similarity_search_by_vector (checked against the installed
-        # library) returns plain Documents, best-match-first, but no
-        # scores at all -- unlike every native adapter's search(). A
-        # descending rank-based placeholder satisfies the Protocol's
-        # best-match-first ordering guarantee; it is not a real similarity
-        # value and must never be compared against another adapter's
-        # score, which adapters/base.py's own docstring already rules out
-        # generically.
+        # similarity_search_by_vector returns Documents best-match-first but
+        # no real scores — this is a rank-based placeholder, not a real
+        # similarity value; never compare it across adapters.
         docs = vectorstore.similarity_search_by_vector(query_vector, k=k)
         return [(self._to_chunk(doc), 1.0 - i * 0.001) for i, doc in enumerate(docs)]
 

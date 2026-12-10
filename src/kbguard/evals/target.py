@@ -10,13 +10,10 @@ from kbguard.config import TargetConfig
 
 
 class RagTargetError(Exception):
-    """Raised when calling the client's RAG system fails, for any reason —
-    a client-side exception, an HTTP error, a timeout, or a response that
-    doesn't match the configured JSON paths. This is the one place
-    kbguard calls code it doesn't control, so every failure mode funnels
-    through one exception type a caller can catch once (per question,
-    turning it into a reported eval failure — not a crash of the whole
-    `eval` run) rather than many ad-hoc ones."""
+    """Raised when calling the client's RAG system fails for any reason —
+    exception, HTTP error, timeout, or a bad response shape. One type so
+    a caller can catch it per-question and report an eval failure instead
+    of crashing the whole `eval` run."""
 
 
 class RagTarget:
@@ -52,16 +49,10 @@ class RagTarget:
         if not sep:
             raise RagTargetError(f"target.callable must be 'module:function', got {target!r}")
 
-        # `kbguard eval` is normally run via the installed `kbguard` console
-        # script, not `python -m kbguard` or `python script.py` -- and
-        # unlike those two, a console-script launcher does NOT put the
-        # invoking shell's cwd on sys.path (confirmed by hand: the exact
-        # same import succeeds under `python -c "..."` from the repo root,
-        # then fails with "No module named ..." under the installed
-        # kbguard.exe launcher run from the same directory). target.callable
-        # is meant to point at a client's own project-local module, which
-        # is almost never pip-installed, so cwd has to be importable here
-        # the same way uvicorn's CLI does this for its own `module:app`.
+        # A console-script launcher (unlike `python -m`/`python script.py`)
+        # doesn't put cwd on sys.path. target.callable points at a
+        # client's project-local module, so cwd must be importable here —
+        # same fix uvicorn's CLI applies for `module:app`.
         cwd = str(Path.cwd())
         if cwd not in sys.path:
             sys.path.insert(0, cwd)
@@ -107,10 +98,8 @@ def _normalize(raw: Any) -> tuple[str, list[str]]:
 
 
 def _extract_json_path(data: Any, path: str) -> Any:
-    # Deliberately limited: a dotted path from "$." only (e.g. "$.answer",
-    # "$.data.answer") — no array indexing, no wildcards. Spec explicitly
-    # allows this: "a small, deliberately limited subset is fine, don't
-    # pull in a full JSONPath library unless you actually need wildcards."
+    # Deliberately limited: a dotted path from "$." only (e.g. "$.answer")
+    # — no array indexing, no wildcards, not a full JSONPath library.
     if not path.startswith("$."):
         raise ValueError(f"unsupported JSON path (must start with '$.'): {path!r}")
     current = data

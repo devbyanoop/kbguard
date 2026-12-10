@@ -8,12 +8,9 @@ from chromadb.errors import ChromaError
 from kbguard.adapters.base import AdapterConnectionError
 from kbguard.models import Chunk
 
-# kbguard always supplies its own embeddings (ingest/embeddings.py — reuse
-# stored or recompute with the configured model) and never asks Chroma to
-# embed text itself. Passing embedding_function=None everywhere stops Chroma
-# from silently downloading its default embedding model on first use, which
-# would otherwise be a surprise network call this project's "runs entirely
-# in your environment" principle explicitly rules out.
+# kbguard always supplies its own embeddings — never let Chroma embed text
+# itself. embedding_function=None stops it from silently downloading its
+# default embedding model on first use.
 _NO_EMBEDDING_FUNCTION = None
 
 
@@ -26,21 +23,15 @@ class ChromaAdapter:
 
     def connect(self, **settings: Any) -> None:
         path = settings.get("path")
-        # No `path` -> in-process, in-memory client: this is what makes
-        # Chroma the fastest adapter to develop and test against (no server,
-        # no Docker). Given a `path`, data persists to that local directory
-        # between runs instead.
+        # No `path` -> in-memory client. With `path`, data persists locally.
         try:
             if path is not None:
                 self._client = chromadb.PersistentClient(path=str(path))
             else:
                 self._client = chromadb.EphemeralClient()
         except ChromaError as exc:
-            # Local-only (no remote host to misconfigure), but an
-            # unwritable/nonexistent path still fails eagerly right here
-            # (confirmed by hand) -- chromadb.errors.ChromaError is the
-            # real common base, confirmed via the real exception's own
-            # __mro__ before relying on it.
+            # No remote host, but an unwritable/nonexistent path still
+            # fails eagerly here.
             raise AdapterConnectionError(f"could not open the Chroma store at {path!r}: {exc}") from exc
 
     def _require_client(self) -> ClientAPI:
@@ -117,9 +108,7 @@ class ChromaAdapter:
             metadata = metadatas[i] if metadatas is not None else None
             embedding = [float(x) for x in embeddings[i]] if embeddings is not None else None
             chunk = Chunk(id=chunk_id, text=text or "", embedding=embedding, metadata=dict(metadata or {}))
-            # Chroma's query() already returns nearest-first, satisfying the
-            # Protocol's best-match-first guarantee (adapters/base.py)
-            # without any re-sorting needed here.
+            # query() already returns nearest-first — no re-sorting needed.
             score = float(distances[i]) if distances is not None else 0.0
             pairs.append((chunk, score))
         return pairs

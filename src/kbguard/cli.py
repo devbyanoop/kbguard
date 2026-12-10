@@ -37,10 +37,8 @@ _DEFAULT_CONFIG_PATH = Path("kbguard.yaml")
 _DEFAULT_IGNORE_PATH = Path("kbguard.ignore.yaml")
 _CALIBRATION_PATH = Path(".kbguard") / "calibration.json"
 
-# metrics: name -> (module path, class name) -- lazily imported, never at
-# cli.py's own top level, so `kbguard scan` (the common case) never pays
-# for ragas/deepeval's genuinely heavy dependency trees just because this
-# file knows these names exist.
+# name -> (module path, class name), lazily imported — `kbguard scan` never
+# pays for ragas/deepeval's heavy dependency trees just by this file existing.
 _METRIC_PLUGINS = {
     "ragas.faithfulness": ("kbguard.evals.metrics.ragas_plugin", "RagasFaithfulness"),
     "ragas.answer_relevancy": ("kbguard.evals.metrics.ragas_plugin", "RagasAnswerRelevancy"),
@@ -52,32 +50,22 @@ _METRIC_PLUGINS = {
     "deepeval.context_recall": ("kbguard.evals.metrics.deepeval_plugin", "DeepevalContextualRecall"),
 }
 
-# Run in this fixed order on every scan, each against the config section of
-# the same name — the only built-in checks wired into the CLI today. A
-# third-party check registered via the same "kbguard.checks" entry-point
-# group still works when invoked directly (registry.load_check), just
-# isn't automatically included in `scan`'s pipeline yet — that's a real,
-# documented v0.1 scope limit, not an oversight.
+# Run in this order on every scan. A third-party check registered via the
+# same entry-point group still works via registry.load_check directly,
+# just isn't auto-included in `scan`'s pipeline yet (v0.1 scope limit).
 _BUILTIN_CHECK_NAMES = ["duplicates", "stale_versions", "chunking_damage", "contradictions"]
 
 
 @app.callback()
 def main() -> None:
     """kbguard: knowledge-base QA and evals for RAG systems."""
-    # Deliberately empty. Typer collapses a Typer() app with exactly one
-    # registered command into a bare top-level command (no subcommand name
-    # needed) — "kbguard --collection x" instead of "kbguard scan
-    # --collection x" — unless a callback is registered, which forces
-    # subcommand ("group") mode regardless of command count. `scan` is the
-    # only command today, but `golden`/`eval`/`calibrate`/`diff`/`report`
-    # are coming (Weeks 2-3), so this needs to behave as a subcommand from
-    # the start, not be restructured once a second command arrives.
+    # Deliberately empty. A registered callback forces Typer's subcommand
+    # ("group") mode even with only one command, so `scan` behaves as a
+    # subcommand from the start rather than needing a restructure later.
 
-# Every exception type a scan can legitimately raise for a *user* mistake
-# (bad config, unknown adapter, bad metadata_map, missing credentials, a
-# snapshot-writing invariant violated) — caught once here so the CLI prints
-# one clear line, not a Python traceback. Anything NOT in this tuple is an
-# actual bug, and should surface as a real traceback, not be swallowed.
+# Every exception type a user mistake (bad config, unknown adapter, missing
+# credentials, ...) can legitimately raise — caught once here for one clean
+# line instead of a traceback. Anything else is a real bug and should raise.
 _USER_FACING_ERRORS = (
     FileNotFoundError,
     ValidationError,
@@ -100,10 +88,8 @@ def _resolve_snapshot_path(collection: str, snapshot_id: str | None) -> Path:
             raise FileNotFoundError(f"no snapshot directory at {path}")
         return path
 
-    # Omitting --snapshot uses the most recent snapshot for the
-    # collection (spec section 12) -- snapshot ids are ISO-timestamp-
-    # prefixed (cli.py's own `scan` builds them that way), so lexical
-    # sort is chronological sort, no parsing needed.
+    # Omitting --snapshot uses the most recent one. Ids are ISO-timestamp
+    # prefixed, so lexical sort is chronological sort — no parsing needed.
     snapshots_dir = Path(".kbguard") / "snapshots"
     candidates = sorted(
         p for p in snapshots_dir.glob(f"*_{collection}") if p.is_dir()
@@ -114,13 +100,9 @@ def _resolve_snapshot_path(collection: str, snapshot_id: str | None) -> Path:
 
 
 def _collect_history(collection: str) -> list[ScanResults]:
-    """Every past scan of this collection that has a results.json, oldest
-    first — built from files `kbguard scan`/`report`/`eval` already write
-    to disk on every run, so the report's trend tab can answer "is this
-    getting better or worse" without any new tracking mechanism. Missing/
-    unreadable results.json (e.g. a very old snapshot from before health
-    scoring existed) is skipped, not an error — one unreadable file
-    shouldn't block rendering the current report."""
+    """Every past scan of this collection with a results.json, oldest
+    first — feeds the report's trend tab. An unreadable results.json
+    (e.g. a pre-health-scoring snapshot) is skipped, not an error."""
     snapshots_dir = Path(".kbguard") / "snapshots"
     if not snapshots_dir.is_dir():
         return []
@@ -143,17 +125,14 @@ def _load_metric_plugin(name: str, embedder: Any) -> Any:
 
     cls = getattr(importlib.import_module(module_path), class_name)
     if class_name == "RagasAnswerRelevancy":
-        return cls(embedder=embedder)  # the one metric that also needs an embedding model, not just a judge
+        return cls(embedder=embedder)  # also needs an embedding model, not just a judge
     return cls()
 
 
 def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str, snapshot_path: Path) -> None:
-    """Runs every built-in check against the just-closed snapshot at
-    snapshot_path, appending whatever they find back into it. Needs a
-    SnapshotReader (not the SnapshotWriter that just closed) — see
-    ingest/snapshot.py's append_findings docstring for why that ordering
-    is unavoidable, not an oversight.
-    """
+    """Runs every built-in check against the just-closed snapshot,
+    appending findings back into it. Needs a SnapshotReader, not the
+    SnapshotWriter that just closed — see append_findings' docstring."""
     reader = SnapshotReader(snapshot_path)
 
     judge = None
@@ -196,11 +175,8 @@ def scan(
         adapter = load_adapter(cfg.store.adapter)()
         connect_settings = dict(cfg.store.settings)
         if cfg.store.text_field is not None:
-            # store.text_field is a sibling of store.settings in the config
-            # schema (for stores that keep chunk text inside metadata/payload
-            # rather than a distinct field, e.g. Qdrant) — merged in here so
-            # every adapter receives it as a plain settings key uniformly,
-            # rather than connect() needing two separate parameters.
+            # Sibling of store.settings in the config schema — merged in so
+            # every adapter sees it as a plain settings key uniformly.
             connect_settings["text_field"] = cfg.store.text_field
         adapter.connect(**connect_settings)
 
@@ -411,14 +387,10 @@ def eval_command(
                 for metric in metrics:
                     try:
                         result = metric.score(row.question, answer, contexts, row.reference_answer, judge)
-                    except Exception as exc:  # noqa: BLE001 -- deliberately broad: ragas/deepeval/litellm
-                        # each raise their own library-specific exceptions for real-world judge-call
-                        # failures (rate limits, timeouts, auth errors), not just ValueError (e.g.
-                        # context_recall on a golden row with no reference_answer) -- confirmed by
-                        # hand: a real Groq 429 during a real eval run previously propagated past a
-                        # narrower `except ValueError` and crashed the whole eval, discarding every
-                        # already-computed result, which contradicts this command's own documented
-                        # "one broken question never aborts the rest" contract.
+                    except Exception as exc:  # noqa: BLE001 -- deliberately broad: ragas/deepeval/
+                        # litellm each raise their own exceptions for real judge-call failures (rate
+                        # limits, timeouts, auth), not just ValueError — a narrower except previously
+                        # let a real Groq 429 crash the whole eval and discard already-computed results.
                         eval_results.append(
                             EvalResult(
                                 question_id=row.id, metric=metric.name, value=0.0, passed=False,

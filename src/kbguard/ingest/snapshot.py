@@ -13,15 +13,10 @@ import pyarrow.parquet as pq
 
 from kbguard.models import Chunk, Finding, Snapshot
 
-# Explicit, not inferred from the buffered data: pyarrow infers an empty
-# list's column as `null` type rather than `string`/`int64` (confirmed by
-# hand), which would give a snapshot of an empty collection a different,
-# incompatible chunks.parquet schema than every non-empty snapshot. An
-# explicit schema makes every snapshot's schema identical regardless of
-# how many chunks it holds.
-# Explicitly typed: pa.string()/pa.int64() return distinct subclasses
-# (StringType/Int64Type), and mypy won't cleanly infer a common DataType
-# join across a mixed dict literal without this annotation.
+# Explicit, not inferred: pyarrow infers an empty list's column as `null`
+# type, which would give an empty collection's snapshot an incompatible
+# schema vs. every non-empty one. Explicitly typed since mypy won't infer
+# a common DataType join across this mixed dict literal otherwise.
 _chunks_schema_fields: dict[str, pa.DataType] = {
     "id": pa.string(),
     "text": pa.string(),
@@ -44,8 +39,7 @@ class SnapshotError(Exception):
 class SnapshotWriter:
     """Append-only: write_chunk/write_finding any number of times, then
     close() exactly once. Everything is buffered in memory and flushed at
-    close() — the simple v0.1 approach; spec's 1M-chunk performance target
-    is about the *checks'* own ANN indices, not snapshot writing itself.
+    close() — the simple v0.1 approach.
     """
 
     def __init__(
@@ -115,11 +109,9 @@ class SnapshotWriter:
             "finding_count": len(self._findings),
             "embedding_model": self._embedding_model,
             "embedding_dim": self._embedding_dim or 0,
-            # "sampled" means iter_chunks() couldn't enumerate the whole
-            # collection and approximated coverage via search instead (see
-            # adapters/base.py's VectorStoreAdapter.iteration_mode) — a
-            # downstream report/health score must never present a sampled
-            # snapshot's numbers as if they covered the whole collection.
+            # "sampled" means iter_chunks() approximated coverage via
+            # search rather than enumerating the whole collection — a
+            # downstream report must never present it as full coverage.
             "iteration_mode": self._iteration_mode,
         }
         (self._path / "manifest.json").write_text(json.dumps(manifest, indent=2))
@@ -205,24 +197,17 @@ class SnapshotReader:
         row = result[0]
 
         if self._vectors is None:
-            # Not mmap_mode="r": a memory-mapped file keeps an open handle
-            # that Windows refuses to delete while mapped (confirmed by
-            # hand — it broke a temp-directory cleanup), which would risk
-            # flaky "file in use" failures in this project's own test suite.
-            # Loading fully into memory is simpler and avoids that platform
-            # -specific failure mode; worth revisiting only if snapshot
-            # vector files actually become large enough to matter.
+            # Not mmap_mode="r" — a memory-mapped file keeps an open handle
+            # Windows refuses to delete while mapped, breaking temp-dir
+            # cleanup in tests. Loading fully into memory avoids that.
             self._vectors = np.load(self._path / "vectors.npy")
 
         return [float(x) for x in self._vectors[row]]
 
     def vectors(self) -> Iterator[tuple[str, list[float]]]:
         """Bulk access to every chunk's vector, id-aligned — for checks
-        (e.g. duplicates) that need to build an index over all of them at
-        once rather than looking each one up individually. Deferred from
-        when SnapshotWriter/SnapshotReader were first built (Week 1); built
-        now that checks/duplicates.py is the real caller that needs it,
-        rather than speculatively.
+        (e.g. duplicates) that build an index over all of them at once
+        rather than looking each one up individually.
         """
         conn = sqlite3.connect(self._path / "index.sqlite")
         try:
@@ -246,23 +231,15 @@ class SnapshotReader:
 
 
 def append_findings(path: Path, findings: list[Finding]) -> None:
-    """Writes check findings into an *already-closed* snapshot.
+    """Writes check findings into an already-closed snapshot.
 
-    Not a SnapshotWriter method: a check's run() takes a SnapshotReader
-    (checks/base.py's Check Protocol), and a SnapshotReader only works
-    against an already-closed snapshot (chunks.parquet/vectors.npy don't
-    exist until close() writes them) — so a check's findings are
-    necessarily known only *after* the snapshot that produced them is
-    already closed, never before, unlike SnapshotWriter.write_finding(),
-    which exists for the (e.g. test fixture) case where findings are
-    already known at construction time. cli.py's `scan` command is the
-    real caller: write chunks, close(), run every enabled check against
-    the result, then append_findings() with what they found.
+    Not a SnapshotWriter method: a check's run() takes a SnapshotReader,
+    which only works against an already-closed snapshot — so findings are
+    necessarily known only after the snapshot is closed. cli.py's `scan`
+    writes chunks, closes, runs checks, then calls this with what they found.
 
-    findings.jsonl and the finding_fingerprints table already exist from
-    the original close() call (empty if no findings were passed to it,
-    per _write_index/_write_findings always creating them unconditionally)
-    — so this only ever appends, never recreates either.
+    findings.jsonl and finding_fingerprints already exist from close()
+    (empty if no findings) — this only ever appends, never recreates.
     """
     with (path / "findings.jsonl").open("a", encoding="utf-8") as f:
         for finding in findings:

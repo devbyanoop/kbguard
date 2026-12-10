@@ -25,13 +25,11 @@ Severity = Literal["info", "warn", "error"]
 
 
 def compute_fingerprint(check: str, chunk_ids: Sequence[str], identity_keys: Sequence[str] = ()) -> str:
-    """Stable id for a Finding, used by `diff` (new/resolved/unchanged) and
-    kbguard.ignore.yaml suppressions. Built only from values that don't change
-    between re-scans of the same underlying data: the check name, the chunk
-    ids (these come from the vector store, not from this run), and any
-    evidence keys the check says define the finding's identity (e.g.
-    chunking_damage passes ["rule"] so two different rules flagging the same
-    chunk get two fingerprints, not one).
+    """Stable id for a Finding, used by `diff` and ignore-file
+    suppressions. Built from values that don't change between re-scans:
+    check name, chunk ids, and any evidence keys the check says define
+    identity (e.g. chunking_damage passes ["rule"] so two rules flagging
+    the same chunk get two fingerprints).
     """
     payload = ":".join([check, *sorted(chunk_ids), *sorted(identity_keys)])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]

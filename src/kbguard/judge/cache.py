@@ -6,17 +6,12 @@ from typing import Any
 
 class JudgeCache:
     """Persists judge responses keyed by request hash, as a sqlite file
-    living inside one snapshot's own directory (spec section 10: "all calls
-    cached by request hash in the snapshot").
+    inside one snapshot's own directory.
 
-    This is scoped to one snapshot, not shared across separate `kbguard
-    scan` runs — each scan writes a brand-new, differently-named snapshot
-    directory (see cli.py), so a second scan always starts with a cold
-    cache. What this cache actually buys: running checks, `report`, or
-    `diff` more than once against the *same* already-written snapshot never
-    re-pays for a judge call it already made — useful on its own (iterating
-    on a report template or a health-score weight shouldn't cost LLM calls),
-    just narrower than "caching" alone might suggest.
+    Scoped to one snapshot, not shared across `kbguard scan` runs — each
+    scan gets a fresh cache. What this buys: re-running checks/report/diff
+    against the same already-written snapshot never re-pays for a judge
+    call it already made.
     """
 
     def __init__(self, path: Path) -> None:

@@ -10,9 +10,8 @@ import pandas as pd
 from kbguard.checks.base import JudgeLike
 from kbguard.ingest.snapshot import SnapshotReader
 
-# Reproducible sampling across two generate() calls against the *same*
-# snapshot — not a security-sensitive random choice, same reasoning as
-# adapters/bridge_langchain.py's probe-vector seed.
+# Reproducible sampling across repeated generate() calls on the same
+# snapshot. Not security-sensitive.
 _SAMPLE_SEED = 0
 
 _SCHEMA_HINT = '{"question": str}'
@@ -22,9 +21,8 @@ _CSV_COLUMNS = ["question", "expected_chunk_ids", "reference_answer", "approved"
 
 @dataclass
 class GoldenRow:
-    """One frozen, human-approved row — the shape evals/retrieval.py and
-    (Week 3) evals/target.py consume. Mirrors exactly what freeze() writes
-    to golden.jsonl; load_golden() reads it back into this shape."""
+    """One frozen, human-approved row, consumed by retrieval/target evals.
+    Mirrors what freeze() writes to golden.jsonl."""
 
     id: str
     question: str
@@ -44,16 +42,10 @@ def load_golden(path: Path) -> list[GoldenRow]:
 
 
 def generate(snapshot: SnapshotReader, n: int, judge: JudgeLike) -> pd.DataFrame:
-    """Samples up to n chunks from the snapshot and asks the judge to write
-    one plausible, specific question whose answer is found in each — the
-    first place the judge is used for *generation*, not yes/no
-    classification (checks/contradictions.py's use case).
-
-    Returns a review DataFrame, not a written file — the caller decides
-    where/whether to save it (`df.to_csv(path, index=False)`), keeping
-    this function pure and easy to test. `approved` is always False here:
-    this step must never auto-approve anything, even for convenience —
-    the human review step is a stated v0.1 requirement, not a formality.
+    """Samples up to n chunks and asks the judge to write one plausible,
+    specific question per chunk. Returns a review DataFrame rather than a
+    written file, keeping this pure and testable. `approved` is always
+    False — this step must never auto-approve anything.
     """
     chunks = list(snapshot.chunks())
     sample = random.Random(_SAMPLE_SEED).sample(chunks, k=min(n, len(chunks)))
@@ -78,27 +70,15 @@ def generate(snapshot: SnapshotReader, n: int, judge: JudgeLike) -> pd.DataFrame
             }
         )
 
-    # no-any-return: needed against some pandas-stubs versions (DataFrame's
-    # constructor returns Any), not others -- unused-ignore keeps this from
-    # flipping to an error depending on which one a given environment
-    # resolves (confirmed happening in practice: CI's 3.10 and 3.12 matrix
-    # legs resolve different pandas-stubs versions than each other and than
-    # local dev, same combined-resolve root cause as the ragas floor bug
-    # elsewhere in this file's history -- see changelog.md).
+    # no-any-return needed on some pandas-stubs versions, not others —
+    # unused-ignore tolerates whichever resolves in a given environment.
     return pd.DataFrame(rows, columns=_CSV_COLUMNS)  # type: ignore[no-any-return, unused-ignore]
 
 
 def _is_approved(value: Any) -> bool:
-    # This CSV is meant for a human to edit by hand (spec: "human edits /
-    # approves rows in the CSV") — a reviewer leaving even one row's
-    # `approved` cell blank while they work through the rest is completely
-    # normal. That blank cell makes pandas infer the whole column as mixed
-    # `object` dtype (real bool values alongside float('nan')), and
-    # `df[df["approved"]]` then raises ValueError: Cannot mask with
-    # non-boolean array containing NA/NaN values — confirmed by hand, not
-    # assumed. Parsing each cell explicitly (NaN/blank -> not approved,
-    # case-insensitive "true" string or real bool True -> approved) avoids
-    # relying on pandas' automatic dtype inference staying clean.
+    # A reviewer leaving `approved` blank on some rows is normal, but that
+    # makes pandas infer a mixed object dtype and `df[df["approved"]]`
+    # raises on NaN. Parsed explicitly instead of trusting dtype inference.
     if pd.isna(value):
         return False
     return str(value).strip().lower() == "true"
@@ -108,10 +88,8 @@ def freeze(csv_path: Path, out_path: Path) -> None:
     """Filters a reviewed CSV down to approved rows, assigns each a stable
     id, and writes evals/golden.jsonl.
 
-    id = sha256(question)[:16] — stable across repeated freezes of the
-    same CSV (the same question text always hashes the same), and across
-    a fresh generate()+review+freeze cycle that happens to reproduce an
-    identical question, without needing to track ids anywhere in between.
+    id = sha256(question)[:16] — stable across repeated freezes without
+    needing to track ids anywhere in between.
     """
     df = pd.read_csv(csv_path)
     approved = df[df["approved"].apply(_is_approved)]

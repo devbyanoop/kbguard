@@ -8,18 +8,12 @@ from kbguard.models import Finding, Severity
 
 
 class JudgeLike(Protocol):
-    """Structural type for CheckContext.judge — matched by the real
-    JudgeClient (judge/client.py) without any inheritance, same pattern as
-    VectorStoreAdapter: lets a test pass a lightweight fake judge (no
-    cache file, no litellm) the same way test_checks_stale_versions.py's
-    _FakeSearchAdapter already stands in for a real adapter.
+    """Structural type for CheckContext.judge, matched by the real
+    JudgeClient — lets tests pass a lightweight fake judge instead.
 
-    `model` is required (not just `ask_json`) because evals/metrics/
-    ragas_plugin.py and deepeval_plugin.py need the pinned model id to
-    construct *their own* LLM wrapper — those libraries have their own
-    LLM-calling machinery (instructor, in ragas's case) that kbguard's
-    JudgeCache/ask_json retry logic doesn't plug into, so the model
-    choice is the one thing actually shared, not the call mechanism.
+    `model` is required (not just `ask_json`) because ragas/deepeval
+    plugins need the pinned model id to build their own LLM wrapper —
+    they don't go through JudgeCache/ask_json's retry logic.
     """
 
     model: str
@@ -31,17 +25,12 @@ class JudgeLike(Protocol):
 class CheckContext:
     """Everything a Check's run() might need beyond the snapshot itself.
 
-    `config` is the check's own resolved config sub-object (e.g.
-    DuplicatesCheckConfig) — typed Any here because CheckContext is shared
-    infrastructure that doesn't know which check it's for; each check casts
-    it to its own config type.
+    `config` is the check's own resolved config sub-object — typed Any
+    since this is shared infrastructure; each check casts it to its own type.
 
-    `adapter`/`collection` are only set for checks that need to query the
-    live store directly, not just read from the snapshot (e.g.
-    stale_versions' self-retrieval probe). `judge` is only set for checks
-    that confirm candidates with an LLM (contradictions.py is the first
-    and, as of v0.1, only one) — added now that there's a real caller,
-    not speculatively ahead of one.
+    `adapter`/`collection` are only set for checks that query the live
+    store directly (e.g. stale_versions' self-retrieval probe). `judge` is
+    only set for checks that confirm candidates with an LLM.
     """
 
     config: Any
@@ -51,9 +40,8 @@ class CheckContext:
 
 
 class Check(Protocol):
-    """Same Protocol pattern as VectorStoreAdapter (adapters/base.py) —
-    structural typing, no base-class coupling, discovered via the same
-    registry.py entry-point mechanism once a "checks" group exists."""
+    """Same Protocol pattern as VectorStoreAdapter — structural typing,
+    discovered via registry.py's entry-point mechanism."""
 
     name: str
     default_severity: Severity

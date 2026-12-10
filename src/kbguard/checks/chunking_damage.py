@@ -6,42 +6,12 @@ from kbguard.config import ChunkingDamageCheckConfig
 from kbguard.ingest.snapshot import SnapshotReader
 from kbguard.models import Chunk, Finding, Severity, compute_fingerprint
 
-# A repeated line is only worth flagging as possibly-leaked boilerplate (a
-# running header/footer) if it reads as a genuine prose phrase. Two
-# earlier attempts at this -- first a short list of specific code/REPL/
-# keyword patterns, then excluding by specific punctuation characters --
-# both turned into real whack-a-mole scanning Django's own docs: an
-# open-ended family of code/config/REPL/SQL shapes (an assignment, a
-# decorator, a REPL repr, an RST directive field, a bare filename, an
-# `import` line, a bare `True`/`None`, a quoted JSON config entry) kept
-# either slipping through or getting caught depending on exactly which
-# characters were excluded, with no end to the list in sight.
-#
-# Settled on one general, two-part mechanism instead: a short line is
-# never flagged regardless of shape (nearly every short code/config/
-# value line that kept slipping through -- `True`, `import os`, `try:`,
-# `polls/` -- is well under 20 characters; a genuine leaked header/
-# footer realistically never is), and a longer line must have most of
-# its whitespace-separated tokens look like plain words -- alphabetic
-# once ordinary sentence punctuation and quotes are stripped, NOT
-# brackets/parens/equals/backticks/angle-brackets, since those should
-# disqualify a token rather than just decorate it -- to count as prose.
-#
-# Verified against a real, full rescan of the exact real corpus that
-# originally exposed this: encoding_noise findings dropped from 86 to
-# 10 (88%) -- every individual false positive hand-checked from the
-# first two attempts is confirmed gone. The 10 that remain are a real,
-# accepted limitation of a cheap, deterministic, no-dictionary
-# heuristic, named rather than hidden: a relative import (`from .models
-# import Question` -- the leading "." on ".models" strips away like
-# ordinary punctuation, same as it would in real prose), a bare
-# `except Exception as exc:` line, an RST field (`:alt: ...`), a SQL
-# `CREATE TABLE` line reading as real English-looking keywords, and a
-# CLI tool's own "Operations to perform:" output line. Not chased
-# further with more special cases -- that pattern didn't converge the
-# first two times, and 88% fewer false positives with the remainder
-# explicitly documented is a materially better, more honest state than
-# either earlier attempt, not a finished one.
+# A repeated line is only flagged as leaked boilerplate (header/footer) if
+# it reads as genuine prose: short lines are never flagged (code/config/
+# REPL lines are almost always under 20 chars), and longer lines need most
+# tokens to look like plain words, not brackets/equals/backticks. A
+# dictionary-free heuristic with known false negatives (e.g. relative
+# imports, RST fields) — not chased further with more special cases.
 _BOILERPLATE_MIN_LINE_LENGTH = 20
 _BOILERPLATE_MIN_WORD_RATIO = 0.8
 _SENTENCE_PUNCTUATION = ".,;:!?'\""
@@ -57,21 +27,15 @@ def _looks_like_boilerplate_candidate(line: str) -> bool:
     return (word_like / len(words)) >= _BOILERPLATE_MIN_WORD_RATIO
 
 
-# "Tokens" here means whitespace-split words, not a model-accurate tokenizer
-# (tiktoken) — a deliberate choice, not an oversight: this check must stay
-# cheap and dependency-free (design note: no embeddings, no LLM, runs in
-# milliseconds), and the approximation is stated explicitly in each
-# finding's evidence rather than silently implying model-accurate counts.
+# Whitespace-split word count, not a real tokenizer — kept cheap and
+# dependency-free; each finding's evidence states "approx" explicitly.
 def _approx_token_count(text: str) -> int:
     return len(text.split())
 
 
-# More than this fraction of a chunk's characters being control characters
-# (excluding ordinary whitespace) is treated as encoding noise — a common
-# artifact of bad PDF text extraction. Not empirically calibrated against
-# real corrupted documents the way duplicates.py's thresholds were (no
-# such corpus was available to measure against); revisit if real-world
-# false positives/negatives turn up.
+# Fraction of control characters (excluding whitespace) treated as
+# encoding noise — a common bad-PDF-extraction artifact. Not empirically
+# calibrated against a real corpus; revisit if false positives turn up.
 _CONTROL_CHAR_RATIO_THRESHOLD = 0.01
 
 _HEADING_MAX_WORDS = 8
@@ -151,12 +115,8 @@ def _looks_like_heading(line: str) -> bool:
     if line.startswith("#"):
         return True
     if "|" in line:
-        # A pipe is a strong table-row signal, not a heading signal — found
-        # by hand against the real example corpus: without this exclusion,
-        # pricing-table-cut's cut-off last row ("| Pro | $25/mo") was
-        # misclassified as a heading (short, no terminal punctuation, its
-        # one real word capitalized) and wrongly flagged as orphan_heading
-        # in addition to the correct split_table finding.
+        # A pipe is a table-row signal, not a heading signal — without this
+        # a cut-off table row could double as a false orphan_heading too.
         return False
     if len(line) > _HEADING_MAX_CHARS or line.endswith(_HEADING_TERMINAL_PUNCTUATION):
         return False
@@ -194,12 +154,8 @@ def _has_overlap_with_predecessor(predecessor: Chunk, chunk: Chunk) -> bool:
 
 def _predecessor_index(chunks: dict[str, Chunk]) -> dict[str, Chunk]:
     """Maps chunk id -> the chunk immediately before it (same source, one
-    lower position), for chunks where both have known, orderable positions.
-    A chunk with no identifiable predecessor (missing source/position, or
-    no sibling at position - 1) simply isn't a key in this dict — treated
-    downstream as "can't confirm deliberate overlap", not as "definitely no
-    overlap", but also not given the benefit of the doubt either.
-    """
+    lower position). Missing from the dict if no such predecessor exists —
+    treated downstream as "can't confirm overlap", not "definitely none"."""
     by_source_position = {
         (chunk.source, chunk.position): chunk
         for chunk in chunks.values()
@@ -218,10 +174,8 @@ def _predecessor_index(chunks: dict[str, Chunk]) -> dict[str, Chunk]:
 def _check_broken_sentence(chunk: Chunk, predecessor: Chunk | None, severity: Severity) -> Iterator[Finding]:
     if not _starts_mid_sentence(chunk.text):
         return
-    # No predecessor to check -> can't confirm deliberate overlap, so this
-    # isn't given the benefit of the doubt. A predecessor that genuinely
-    # overlaps with this chunk's start is treated as intentional sliding-
-    # window chunking, not damage.
+    # Real overlap with the predecessor means intentional sliding-window
+    # chunking, not damage. No predecessor means it can't be confirmed either way.
     if predecessor is not None and _has_overlap_with_predecessor(predecessor, chunk):
         return
     yield _finding(
@@ -251,11 +205,8 @@ def _check_encoding_noise(chunk: Chunk, severity: Severity) -> Iterator[Finding]
         )
         return  # one encoding_noise finding per chunk is enough
 
-    # Repeated non-trivial line within the same chunk — a crude proxy for
-    # boilerplate (a running header/footer) leaking into chunk content.
-    # Only catches repetition *within* one chunk; a header/footer repeated
-    # once each across many different chunks needs cross-chunk analysis
-    # this single-chunk rule doesn't do.
+    # Repeated line within one chunk, a crude proxy for leaked boilerplate.
+    # Only catches repetition within a single chunk, not across chunks.
     lines = [line.strip() for line in text.splitlines() if len(line.strip()) >= 3]
     seen: set[str] = set()
     for line in lines:

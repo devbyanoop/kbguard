@@ -5,21 +5,14 @@ from kbguard.adapters.base import AdapterConnectionError
 from kbguard.config import resolve_env
 from kbguard.models import Chunk
 
-# Pinecone's own list() page size cap (confirmed against the installed
-# client's real signature/docstring, not assumed) — a caller-requested
-# batch_size larger than this is silently clamped, not an error.
+# Pinecone's own list() page size cap — a larger batch_size is silently
+# clamped, not an error.
 _MAX_LIST_PAGE_SIZE = 100
 
-# Every Index method (describe_index_stats/list/fetch/query) accepts an
-# explicit per-call timeout, defaulting to None -- i.e. no timeout at all
-# -- confirmed by hand after a real live-index test run hung indefinitely
-# under sustained real-world load (free-tier rate limiting, almost
-# certainly, after many repeated test runs against the same index), not
-# just slow. Without this, a throttled or stalled connection blocks
-# forever rather than failing cleanly. `Pinecone.list_indexes()` has no
-# timeout parameter at all (confirmed from its real signature) -- a real,
-# unavoidable gap in the client itself, not something this adapter can
-# work around.
+# Index methods default to no timeout at all, which let a throttled/stalled
+# connection hang indefinitely under real load instead of failing cleanly.
+# Note: Pinecone.list_indexes() has no timeout param at all — a real gap
+# in the client itself that this adapter can't work around.
 _DEFAULT_TIMEOUT = 30.0
 
 
@@ -45,29 +38,21 @@ class PineconeAdapter:
 
         api_key_env = settings.get("api_key_env")
         api_key = resolve_env(api_key_env) if api_key_env else settings.get("api_key")
-        # A Pinecone *index* is this adapter's "collection" (the thing
-        # collections()/count()/iter_chunks()/search() take by name) --
-        # same role as a Chroma collection, a pgvector table, a Qdrant
-        # collection. A *namespace* is a further subdivision within one
-        # index, with no equivalent in the other three stores, so it's an
-        # adapter-specific setting rather than a Protocol parameter.
+        # A Pinecone *index* is this adapter's "collection". A *namespace* is
+        # a further subdivision within one index, with no equivalent in the
+        # other stores, so it's an adapter-specific setting, not a Protocol one.
         self._namespace = settings.get("namespace", "")
-        # Pinecone has no separate "text" storage, same situation as
-        # Qdrant -- chunk text lives inside the flat metadata dict under
-        # whatever key the client used.
+        # Pinecone has no separate text storage — it lives in metadata
+        # under whatever key the client used (same as Qdrant).
         self._text_field = settings.get("text_field", "text")
         self._timeout = settings.get("timeout", _DEFAULT_TIMEOUT)
         client = Pinecone(api_key=api_key)
 
         try:
-            # Pinecone(api_key=...) never raises for a bad key -- confirmed
-            # by hand: it stays lazy until the first real call. list_indexes()
-            # is the cheapest real call that proves the key actually works
-            # (it needs no index name yet, unlike describe_index_stats()),
-            # so connect() itself fails clearly instead of every later call
-            # site needing its own identical wrapping. No timeout param
-            # exists on this specific call (see _DEFAULT_TIMEOUT's own
-            # comment) -- a real, unavoidable gap in the client itself.
+            # Pinecone(api_key=...) stays lazy and never raises for a bad
+            # key. list_indexes() is the cheapest real call that proves the
+            # key works, so connect() fails clearly instead of every later
+            # call site needing its own wrapping.
             client.list_indexes()
         except PineconeException as exc:
             raise AdapterConnectionError(f"could not connect to Pinecone: {exc}") from exc
@@ -85,11 +70,7 @@ class PineconeAdapter:
         return self._indexes[collection]
 
     def collections(self) -> list[str]:
-        # .names() is a *method* on the real installed client (confirmed
-        # by hand after a live test caught this: dir() lists "names" the
-        # same way whether it's a plain attribute or a callable, which is
-        # exactly how this got written wrong the first time, against a
-        # fake client that never would have caught it either).
+        # .names() is a method on the real client, not a plain attribute.
         return self._require_client().list_indexes().names()  # type: ignore[no-any-return]
 
     def count(self, collection: str) -> int:
@@ -107,11 +88,8 @@ class PineconeAdapter:
     ) -> Iterator[Chunk]:
         index = self._index_for(collection)
         page_size = min(batch_size, _MAX_LIST_PAGE_SIZE)
-        # index.list() yields one page of bare ids at a time (no values, no
-        # metadata -- confirmed from the installed client's own docstring);
-        # fetch() is the separate call that returns the actual vectors,
-        # exactly the "list ids, then fetch in batches" shape the
-        # architecture spec calls for.
+        # index.list() yields bare ids only (no values/metadata) — fetch()
+        # is the separate call that returns the actual vectors.
         for page in index.list(limit=page_size, namespace=self._namespace, timeout=self._timeout):
             ids = [item.id for item in page.vectors]
             if not ids:
@@ -137,8 +115,7 @@ class PineconeAdapter:
             include_metadata=True,
             timeout=self._timeout,
         )
-        # Best-match-first is Pinecone's own guarantee for query(), same as
-        # Qdrant's query_points() -- no re-sorting needed here either.
+        # query() already returns best-match-first — no re-sorting needed.
         return [
             (self._to_chunk(match.id, match.values, match.metadata, True), float(match.score))
             for match in response.matches

@@ -5,34 +5,17 @@ from kbguard.models import EvalResult
 
 
 def _cause(passed: bool) -> Literal["generation", "none"]:
-    # Same reasoning as ragas_plugin.py's _cause: by the time an answer-
-    # quality metric is scored, retrieval is assumed to have already
-    # succeeded for this question (spec: cause = generation specifically
-    # "if retrieval passed but the answer failed") — a retrieval-level
-    # cause is evaluate_retrieval's job, not this file's.
+    # By the time an answer-quality metric runs, retrieval is assumed to
+    # have already succeeded — a retrieval-level cause is evaluate_retrieval's job.
     return "none" if passed else "generation"
 
 
 def _build_litellm_deepeval_model(model: str) -> Any:
-    """Builds a real `DeepEvalBaseLLM` instance wrapping kbguard's one
-    pinned model string via litellm — much simpler than ragas's wrapper:
-    DeepEvalBaseLLM.generate()/a_generate() just need plain text in,
-    plain text out (confirmed against the installed deepeval 4.x
-    package's actual abstract methods), no tool-calling/structured-output
-    requirement the way ragas's instructor-based LLM needed.
-
-    This used to be a composition wrapper class (`__getattr__`
-    delegating to an internal `_Impl`), which passed every unit test
-    (those construct `_LiteLLMDeepEvalModel` directly and call
-    `.generate()` on it, which `__getattr__` happily forwards) but broke
-    for real: deepeval's `FaithfulnessMetric.__init__` does its own
-    `isinstance(model, DeepEvalBaseLLM)` check on whatever object it's
-    handed, and a composition wrapper's own type is never actually a
-    `DeepEvalBaseLLM` subclass no matter what `__getattr__` forwards —
-    confirmed by hand: `TypeError: Unsupported type for model: <class
-    '..._LiteLLMDeepEvalModel'>` on a real `FaithfulnessMetric(...)`
-    construction. Returning the dynamic subclass instance directly,
-    instead of wrapping it, is what actually satisfies that check.
+    """Builds a real `DeepEvalBaseLLM` wrapping kbguard's pinned model via
+    litellm. Must be a genuine subclass instance, not a composition
+    wrapper — deepeval's metrics do `isinstance(model, DeepEvalBaseLLM)`,
+    which a `__getattr__`-forwarding wrapper fails even if every method call
+    would otherwise work.
     """
     from deepeval.models.base_model import DeepEvalBaseLLM
 
@@ -73,10 +56,8 @@ def _build_test_case(question: str, answer: str, contexts: list[str], reference:
 
 def _score(name: str, metric: Any, test_case: Any) -> EvalResult:
     value = float(metric.measure(test_case))
-    # deepeval's own threshold/success logic (constructor's `threshold`
-    # param, default 0.5) is used directly rather than reimplemented —
-    # unlike ragas's MetricResult, which carries no pass/fail judgment of
-    # its own at all.
+    # deepeval's own threshold/success logic is used directly, unlike
+    # ragas's MetricResult which carries no pass/fail judgment of its own.
     passed = bool(metric.is_successful())
     return EvalResult(question_id="", metric=name, value=value, passed=passed, cause=_cause(passed))
 
@@ -150,10 +131,7 @@ class DeepevalContextualPrecision:
         self, question: str, answer: str, contexts: list[str], reference: str | None, judge: JudgeLike
     ) -> EvalResult:
         # Unlike ragas's reference-free context precision, deepeval's
-        # version genuinely needs expected_output as ground truth to
-        # judge whether the *most relevant* contexts were ranked first —
-        # confirmed against the installed package's own metric logic,
-        # not assumed to be optional because the field is.
+        # version needs expected_output as ground truth for ranking.
         if reference is None:
             raise ValueError("context_precision (deepeval) needs a golden row with reference_answer set")
         test_case = _build_test_case(question, answer, contexts, reference)

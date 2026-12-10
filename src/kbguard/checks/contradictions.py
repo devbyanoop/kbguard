@@ -14,22 +14,12 @@ from kbguard.config import ContradictionsCheckConfig, FactType
 from kbguard.ingest.snapshot import SnapshotReader
 from kbguard.models import Chunk, Finding, Severity, compute_fingerprint
 
-# Chunks are clustered by embedding cosine similarity before any fact
-# extraction happens at all — the spec's first narrowing step (see
-# Plan/kbguard.md section 8.4's pipeline diagram), done with plain numpy,
-# not faiss: unlike duplicates.py's near-duplicate ANN search, this is a
-# much looser "roughly the same topic" grouping (0.6, well below
-# duplicates' 0.97), and v0.1 doesn't need ANN-scale performance for it.
-# Brute-force O(n^2) cosine is a real v0.1 scaling limit for a large
-# corpus, not hidden: revisit with faiss if that ever matters in practice.
-#
-# 0.6 isn't independently measured against a broad corpus of real
-# contradicting-fact pairs (no such corpus was available) — it's picked
-# to clear a real, measured gap in the one corpus available: the example
-# corpus's two genuine same-topic pairs sit at 0.7071 and 0.6402, and its
-# highest *unrelated* pair sits at 0.5432 (verified by hand, see
-# examples/policy_corpus/seed.py's pairwise comment). 0.6 clears both
-# with margin. Revisit if a real corpus ever disagrees.
+# Chunks are clustered by cosine similarity before fact extraction — a
+# loose "same topic" grouping (0.6, well below duplicates.py's 0.97), done
+# with plain numpy since v0.1 doesn't need ANN scale. Brute-force O(n^2) is
+# a known v0.1 limit; revisit with faiss if it matters in practice.
+# 0.6 is picked from the one example corpus available (real pairs at 0.70/
+# 0.64, highest unrelated pair at 0.54) — revisit if a bigger corpus disagrees.
 _CLUSTER_COSINE_THRESHOLD = 0.6
 
 _MONTH_NUMBERS = {
@@ -61,20 +51,16 @@ _FACT_PATTERNS: list[tuple[FactType, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
-    # Deliberately last and broadest — only ever claims a span none of the
-    # four more specific patterns above already consumed.
+    # Last and broadest — only claims spans the patterns above didn't.
     ("number", re.compile(r"\d+(?:\.\d+)?")),
 ]
 
 
 class ContradictionsCheckError(Exception):
-    """Raised when this check is enabled but genuinely can't run: no judge
-    configured, or the 'nlp' extra / its spaCy model isn't installed. This
-    check never reports an unconfirmed candidate pair as a finding — cheap
-    regex/embedding matching alone is nowhere near reliable enough for
-    that — so running it without a judge isn't "fewer findings," it's
-    "can't do the one thing this check exists to do," which should surface
-    as a clear error, not silently report zero contradictions found."""
+    """Raised when this check can't run at all: no judge configured, or
+    the 'nlp' extra / spaCy model isn't installed. Never reports an
+    unconfirmed candidate as a finding, so running without a judge must
+    be a clear error, not a silent zero-contradictions result."""
 
 
 @dataclass
@@ -131,10 +117,8 @@ def _cosine(a: npt.NDArray[np.float64], b: npt.NDArray[np.float64]) -> float:
 
 
 class _UnionFind:
-    """Same small disjoint-set structure as duplicates.py's — duplicated
-    rather than imported from it, so this check stays a self-contained
-    file, same as a third-party check would be (checks/base.py's own
-    design principle: no built-in check depends on another's internals)."""
+    """Same disjoint-set structure as duplicates.py's, duplicated rather
+    than imported so each check stays self-contained."""
 
     def __init__(self, items: list[str]) -> None:
         self._parent = {item: item for item in items}
@@ -197,11 +181,8 @@ def _parse_value(fact_type: FactType, raw: str) -> Any:
     if fact_type == "percent":
         return float(raw.rstrip("%").strip())
     if fact_type == "duration":
-        # (amount, unit) as a comparable pair, not unit-converted (e.g. "1
-        # year" vs "365 days" are never recognized as equal) — a known,
-        # deliberate v0.1 limitation: unit conversion adds real complexity
-        # (leap years, "month" having no fixed day count) for a case this
-        # corpus-driven build never needed to solve.
+        # (amount, unit) pair, not unit-converted — "1 year" vs "365 days"
+        # are never recognized as equal. Known v0.1 limitation.
         match = re.match(r"(\d+(?:\.\d+)?)[\s-]?([a-zA-Z]+)", raw)
         assert match is not None  # guaranteed by the pattern that produced raw
         amount, unit = float(match.group(1)), match.group(2).lower().rstrip("s")
@@ -219,26 +200,15 @@ def _parse_value(fact_type: FactType, raw: str) -> Any:
 
 
 def _nearest_subject(doc: Any, start: int, end: int) -> str | None:
-    """The normalized (lemmatized, lowercased) head noun of whichever noun
-    chunk is most relevant to the fact at [start, end) in this doc's text:
+    """The normalized head noun of whichever noun chunk is most relevant
+    to the fact at [start, end) in this doc's text:
 
-    - If a noun chunk *contains* the fact's span (e.g. "a 2-year warranty"
-      contains "2-year") and its grammatical head is outside that span
-      (the head is "warranty", not "2-year" itself), that's the strongest
-      possible signal — the value's own surrounding phrase.
-    - Otherwise, the nearest noun chunk that doesn't overlap the fact's
-      span at all (e.g. "Returns ... 14 days ... delivery" — "delivery" is
-      the nearest external noun phrase to "14 days").
-    - A chunk that overlaps the fact's span without containing it, or
-      whose head noun falls inside the span (e.g. "14 days" is itself a
-      noun chunk whose head is "days" — not a *subject*, just the value's
-      own unit word), doesn't qualify as either case and is skipped.
-
-    Verified against this project's two real planted contradiction pairs
-    before trusting this design: both produce the same subject for both
-    members of the pair ("warranty" for the warranty-a/b pair, "delivery"
-    for the return-window-v1/v2 pair), which is what actually matters —
-    not that the chosen word is the most natural human label.
+    - A noun chunk that *contains* the fact's span with its head outside
+      the span (e.g. "a 2-year warranty" -> "warranty") is the strongest signal.
+    - Otherwise, the nearest noun chunk that doesn't overlap the span at
+      all (e.g. "Returns ... 14 days ... delivery" -> "delivery").
+    - A chunk that overlaps without containing it, or whose head falls
+      inside the span (e.g. "14 days" itself, head "days"), is skipped.
     """
     best: str | None = None
     best_priority: tuple[int, int] | None = None
@@ -266,14 +236,10 @@ def _extract_facts(chunk: Chunk, enabled_types: list[FactType], nlp: Any) -> lis
     doc = nlp(chunk.text)
     consumed: list[tuple[int, int]] = []
     facts: list[_Fact] = []
-    # Every pattern scans and claims its span regardless of whether its
-    # fact_type is in enabled_types — not just the enabled ones. Otherwise,
-    # disabling "duration" would let the bare digit inside e.g. "1-year"
-    # leak through and get reported as a "number" fact instead (the two
-    # chunks' "1" and "2" genuinely differ) — the same contradiction
-    # resurfacing under a type the user didn't ask to disable, which
-    # defeats the point of disabling it. Found by a test that assumed
-    # disabling a type meant "nothing extracted at all" and was wrong.
+    # Every pattern claims its span regardless of enabled_types. Otherwise
+    # disabling "duration" would let its digit leak through as a "number"
+    # fact instead — the same contradiction resurfacing under a type the
+    # user didn't disable.
     for fact_type, pattern in _FACT_PATTERNS:
         for match in pattern.finditer(chunk.text):
             if any(not (match.end() <= c_start or match.start() >= c_end) for c_start, c_end in consumed):
@@ -333,9 +299,8 @@ def _confirm(
     if not response.get("conflict"):
         return None
 
-    # Guaranteed by _candidate_pairs, which only ever groups facts whose
-    # subject is not None — mypy can't see that invariant across the
-    # dataclass field, so it's asserted here rather than fought.
+    # _candidate_pairs only groups facts with a subject; mypy can't see
+    # that invariant, so it's asserted rather than fought.
     assert fact_a.subject is not None
 
     return Finding(

@@ -24,16 +24,12 @@ class QdrantAdapter:
         port = settings.get("port", 6333)
         api_key_env = settings.get("api_key_env")
         api_key = resolve_env(api_key_env) if api_key_env else settings.get("api_key")
-        # Qdrant has no distinct "text" field — chunk text lives inside the
-        # payload, under whatever key the client used. store.text_field in
-        # kbguard.yaml controls this; cli.py merges it into **settings.
+        # Qdrant has no distinct "text" field — it lives in the payload
+        # under whatever key the client used (store.text_field in config).
         self._text_field = settings.get("text_field", "text")
-        # Qdrant point ids must be an unsigned int or a UUID (confirmed by
-        # hand), so an arbitrary string id a client had before migrating
-        # into Qdrant often ends up preserved inside the payload instead.
-        # id_field names that payload key; left unset (the default), the
-        # native point id is used — the right default for an arbitrary
-        # existing collection kbguard knows nothing about.
+        # Qdrant point ids must be an unsigned int or UUID, so a client's
+        # original string id is often preserved in the payload instead.
+        # id_field names that key; unset means use the native point id.
         self._id_field = settings.get("id_field")
 
         if url is not None:
@@ -42,13 +38,10 @@ class QdrantAdapter:
             client = QdrantClient(host=host, port=port, api_key=api_key)
 
         try:
-            # QdrantClient's own constructor never raises for a bad host,
-            # port, or key -- confirmed by hand: it stays lazy until the
-            # first real call. get_collections() is the cheapest real call
-            # that proves the connection (and auth) actually works, so
-            # connect() itself fails clearly instead of every later call
-            # site (iter_chunks, search, count, collections) needing its
-            # own identical wrapping.
+            # QdrantClient() stays lazy and never raises for a bad host/key.
+            # get_collections() is the cheapest real call that proves the
+            # connection works, so connect() fails clearly up front instead
+            # of every later call site needing its own wrapping.
             client.get_collections()
         except ApiException as exc:
             raise AdapterConnectionError(f"could not connect to Qdrant at {url or f'{host}:{port}'}: {exc}") from exc
@@ -99,16 +92,12 @@ class QdrantAdapter:
     ) -> list[tuple[Chunk, float]]:
         if filters is not None:
             # Same reasoning as pgvector: silently ignoring filters would
-            # return unfiltered results to a caller that explicitly asked
-            # for filtered ones. No caller passes filters yet.
+            # return unfiltered results to a caller that asked for filtered ones.
             raise NotImplementedError("QdrantAdapter.search() doesn't support filters yet")
 
         client = self._require_client()
-        # .search() doesn't exist on this client version (1.19) — confirmed
-        # by hand, not assumed from an older remembered API. query_points()
-        # is current. Score ordering is already best-first (Qdrant's own
-        # guarantee), satisfying the Protocol's ordering requirement with no
-        # re-sorting here.
+        # query_points() is current (search() is removed in this client
+        # version). Already best-first — no re-sorting needed.
         result = client.query_points(
             collection, query=query_vector, limit=k, with_payload=True, with_vectors=True
         )
@@ -127,8 +116,6 @@ class QdrantAdapter:
             chunk_id = str(point_id)
         text = payload.get(self._text_field, "")
         # Named/multi-vector points return a dict here, not a list — not
-        # handled yet (no current caller has a multi-vector collection to
-        # test against); silently treated as "no embedding" rather than
-        # raising, which is an accepted gap, not a verified-safe case.
+        # handled yet, treated as "no embedding" (accepted gap).
         embedding = list(vector) if isinstance(vector, list) else None
         return Chunk(id=chunk_id, text=str(text), embedding=embedding, metadata=dict(payload))

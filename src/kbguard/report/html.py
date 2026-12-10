@@ -23,18 +23,14 @@ def render_html(
     reader: SnapshotReader | None = None,
     history: list[ScanResults] | None = None,
 ) -> None:
-    """`reader` and `history` are optional specifically so every existing
-    caller/test that only has a `ScanResults` still works unchanged —
-    without a reader, findings render without a resolved source/snippet
-    (the same bare-chunk-id view the report always had); without history,
-    the trend tab just says there's nothing to compare against yet.
+    """`reader` and `history` are optional so a caller with only a
+    `ScanResults` still works — without a reader, findings render with
+    the bare-chunk-id view; without history, the trend tab has nothing
+    to compare against yet.
     """
-    # autoescape=True: finding.message/evidence can contain text pulled
-    # straight from the client's own documents, which this project treats
-    # as untrusted — a chunk containing "<script>" must render as inert
-    # text in the report, not execute, if someone opens report.html in a
-    # browser. jinja2's own default is autoescape=False; it has to be
-    # turned on explicitly here.
+    # autoescape=True (jinja2's default is False): finding text can
+    # contain untrusted content pulled from the client's own documents —
+    # a chunk containing "<script>" must render as inert text, not execute.
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(_TEMPLATE_DIR), autoescape=True)
     template = env.get_template(_TEMPLATE_NAME)
 

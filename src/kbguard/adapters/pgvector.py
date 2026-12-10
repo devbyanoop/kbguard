@@ -11,13 +11,9 @@ from kbguard.adapters.base import AdapterConnectionError
 from kbguard.config import resolve_env
 from kbguard.models import Chunk
 
-# Table/column names come from config (spec: pgvector adapter must work
-# against a client's existing schema, not impose its own). Identifiers
-# can't be passed as query parameters the way values can (no %s for a
-# table/column name) — psycopg.sql.Identifier() safely quotes whatever
-# string it's given, but this still validates against a strict allowlist
-# first and fails with a clear message, rather than silently accepting an
-# unusual identifier that merely happens not to be a SQL injection vector.
+# Table/column names come from config, not literal values, so they can't go
+# through %s params — validate against a strict allowlist before quoting
+# with sql.Identifier(), instead of trusting an unusual name is still safe.
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -59,8 +55,8 @@ class PgVectorAdapter:
         self._text_column = settings.get("text_column", "text")
         self._metadata_column = settings.get("metadata_column", "metadata")
         self._embedding_column = settings.get("embedding_column", "embedding")
-        # Validated once here, not per-query — a bad identifier should fail
-        # at connect() time, not confusingly deep inside the first scan.
+        # Validated once here so a bad identifier fails at connect(), not
+        # deep inside the first scan.
         for value, what in [
             (self._id_column, "id_column"),
             (self._text_column, "text_column"),
@@ -69,19 +65,13 @@ class PgVectorAdapter:
         ]:
             _safe_identifier(value, what=what)
 
-        # No explicit connect_timeout, by default, means no timeout at all
-        # -- confirmed by hand with a real unresponsive port: libpq (via
-        # psycopg) took 260 SECONDS to give up on its own, not an instant
-        # connection-refused. Same class of gap as adapters/pinecone.py's
-        # own timeout fix earlier -- a misconfigured/unreachable host
-        # should fail in seconds, not hang for minutes. Note this is a
-        # PER-ADDRESS timeout, not a total deadline -- confirmed by hand
-        # that "localhost" resolves to both ::1 and 127.0.0.1, so a real
-        # worst case is roughly 2x this value, not exactly this value.
+        # No explicit timeout means libpq can take minutes to give up on an
+        # unresponsive host instead of failing in seconds. Note this is a
+        # per-address timeout — "localhost" resolving to both ::1 and
+        # 127.0.0.1 makes the real worst case roughly 2x this value.
         connect_timeout = settings.get("connect_timeout", 10)
 
-        # autocommit: kbguard never writes, so there's nothing to commit or
-        # roll back — no reason to hold an open transaction across calls.
+        # autocommit: kbguard never writes, so nothing to commit/roll back.
         try:
             self._conn = psycopg.connect(
                 host=host,
@@ -93,14 +83,11 @@ class PgVectorAdapter:
                 connect_timeout=connect_timeout,
             )
         except psycopg.Error as exc:
-            # psycopg.connect() is eager -- a bad host/port/password/dbname
-            # raises right here, confirmed by hand, unlike qdrant/pinecone's
-            # lazy clients. psycopg.Error is the real common base for this
-            # (confirmed via OperationalError.__mro__ before relying on it).
+            # psycopg.connect() is eager — bad host/port/password/dbname
+            # raises right here, unlike qdrant/pinecone's lazy clients.
             raise AdapterConnectionError(f"could not connect to pgvector at {host}:{port}: {exc}") from exc
-        # Requires the vector extension already enabled on the target
-        # database — kbguard never runs CREATE EXTENSION itself (DDL is a
-        # write; read-only is a hard design constraint, not a default).
+        # Requires the vector extension already enabled — kbguard is
+        # read-only and never runs CREATE EXTENSION (DDL) itself.
         register_vector(self._conn)
 
     def _require_conn(self) -> psycopg.Connection[Any]:
@@ -134,10 +121,8 @@ class PgVectorAdapter:
         if with_embeddings:
             select_cols.append(sql.Identifier(self._embedding_column))
 
-        # Keyset (id > :last), not OFFSET: a row inserted or deleted mid-scan
-        # can make OFFSET skip or repeat rows on a live, multi-writer table
-        # — a real risk for pgvector specifically, unlike Chroma, which is
-        # typically local and single-writer.
+        # Keyset (id > :last), not OFFSET: a row inserted/deleted mid-scan
+        # can make OFFSET skip or repeat rows on a live, multi-writer table.
         query = sql.SQL("SELECT {} FROM {} WHERE {} > %s ORDER BY {} LIMIT %s").format(
             sql.SQL(", ").join(select_cols), table, id_col, id_col
         )
@@ -162,9 +147,7 @@ class PgVectorAdapter:
     ) -> list[tuple[Chunk, float]]:
         if filters is not None:
             # Silently ignoring filters would return unfiltered results to
-            # a caller that explicitly asked for filtered ones — wrong in
-            # a way that's hard to notice. No caller passes filters yet;
-            # pgvector's filter translation lands when one actually needs it.
+            # a caller that explicitly asked for filtered ones.
             raise NotImplementedError("PgVectorAdapter.search() doesn't support filters yet")
 
         conn = self._require_conn()

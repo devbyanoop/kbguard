@@ -3,12 +3,10 @@ from typing import Any, TypedDict
 from kbguard.config import HealthWeights
 from kbguard.ingest.snapshot import SnapshotReader
 
-# Spec section 11's literal "/20" cap: a 21st simultaneous contradiction
-# contributes no more to the score than the 20th did. Contradictions are
-# counted as findings, not as a fraction of chunk_count (unlike the other
-# three dimensions), since a single finding already involves two chunks
-# and a corpus-size-relative ratio would make the same 20 conflicts mean
-# wildly different things on a 50-chunk vs. a 50,000-chunk collection.
+# A 21st simultaneous contradiction contributes no more than the 20th.
+# Contradictions are counted as findings, not a fraction of chunk_count
+# (unlike the other three dimensions) — a ratio would make the same 20
+# conflicts mean wildly different things on a 50- vs 50,000-chunk collection.
 _CONTRADICTIONS_SATURATION = 20
 
 
@@ -32,11 +30,9 @@ def summarize_findings(snapshot: SnapshotReader) -> FindingsSummary:
     contradiction_count = 0
 
     for finding in snapshot.findings():
-        # Deliberately only these four — compute_health's formula (spec
-        # section 11) is defined over exactly these dimensions. A future
-        # check's findings simply don't move the health score until the
-        # formula itself is extended to include them; that's a decision
-        # for whoever adds that check, not a silent gap to discover later.
+        # Deliberately only these four — compute_health's formula is
+        # defined over exactly these dimensions. A future check's
+        # findings don't move the score until the formula is extended.
         if finding.check == "duplicates":
             duplicate_ids.update(finding.chunk_ids)
         elif finding.check == "stale_versions":
@@ -56,11 +52,9 @@ def summarize_findings(snapshot: SnapshotReader) -> FindingsSummary:
 
 
 def compute_health(findings_summary: FindingsSummary | dict[str, Any], weights: HealthWeights) -> int:
-    """Spec section 11's formula, clamped to [0, 100] regardless of
-    configured weights — the fix called out explicitly in the original
-    architecture review: weights that don't sum to 1 (a careless override)
-    must not be able to push the result outside a 0-100 "percent-like"
-    range a non-technical buyer will read at face value.
+    """Clamped to [0, 100] regardless of configured weights — weights
+    that don't sum to 1 (a careless override) must not push the result
+    outside a 0-100 range a non-technical reader will take at face value.
     """
     chunk_count = findings_summary["chunk_count"]
 

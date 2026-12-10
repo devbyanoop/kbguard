@@ -23,9 +23,8 @@ class _StrictModel(BaseModel):
 class StoreConfig(_StrictModel):
     adapter: str
     # Adapter-specific connection settings (url, api_key_env, dbname, ...).
-    # Deliberately untyped here: config.py can't know every current and
-    # future adapter's settings shape — each adapter validates its own
-    # `settings` when `connect(**settings)` is called.
+    # Deliberately untyped — each adapter validates its own `settings`
+    # when connect(**settings) is called.
     settings: dict[str, Any] = Field(default_factory=dict)
     collection: str
     text_field: str | None = None  # for stores that keep chunk text in metadata
@@ -36,13 +35,8 @@ EmbeddingsProvider = Literal["sentence-transformers", "litellm"]
 
 class EmbeddingsConfig(_StrictModel):
     reuse_stored: bool = True
-    # Explicit, not inferred from `model`'s name — a prefix-based guess
-    # (e.g. "starts with sentence-transformers/") would be fragile (plenty
-    # of valid local HuggingFace models, like BAAI/bge-small-en-v1.5, don't
-    # carry that prefix) and the cost of guessing wrong here is real:
-    # misrouting to the hosted (litellm) path means document text silently
-    # leaves the user's machine, against this project's local-by-default
-    # principle. Default is the fully local provider.
+    # Explicit, not inferred from `model`'s name — guessing wrong would
+    # misroute to the hosted (litellm) path and leak text off-machine.
     provider: EmbeddingsProvider = "sentence-transformers"
     model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -50,14 +44,9 @@ class EmbeddingsConfig(_StrictModel):
 class DuplicatesCheckConfig(_StrictModel):
     enabled: bool = True
     cosine: float = 0.97
-    # Not 0.9 (the original architecture spec's value) — measured against
-    # the example corpus's real reworded near-duplicate pair before
-    # trusting it: word-set Jaccard (checks/duplicates.py's MinHash scheme)
-    # scored ~0.47 for a genuine paraphrase, with unrelated text topping
-    # out around 0.18. At 0.9, this signal would essentially never fire
-    # for real paraphrased duplicates, since Jaccard similarity this high
-    # only happens for text that's already near-identical word-for-word.
-    # 0.3 sits with real margin on both sides of the measured gap.
+    # Not 0.9 (the original spec value) — measured against a real
+    # paraphrase (Jaccard ~0.47) vs. unrelated text (~0.18). At 0.9 this
+    # would essentially never fire for real paraphrased duplicates.
     minhash_jaccard: float = 0.3
     severity: Severity = "warn"
 
@@ -80,14 +69,10 @@ _ALL_FACT_TYPES: list[FactType] = ["number", "date", "money", "percent", "durati
 
 
 class ContradictionsCheckConfig(_StrictModel):
-    # Unlike duplicates/stale_versions/chunking_damage, this check can't do
-    # anything at all without a configured judge (every candidate is
-    # judge-confirmed, never reported unconfirmed — checks/contradictions.py's
-    # ContradictionsCheckError) — matching this project's own stated
-    # principle (docs/guide/configuration.md) that judge-dependent features
-    # stay off until a judge is actually configured, not force every scan
-    # to need one. Enabling this without `judge:` set is a clear config
-    # error (checks/contradictions.py raises), not a silent no-op either.
+    # Unlike the other checks, this one can't run at all without a judge
+    # (every candidate is judge-confirmed, never reported unconfirmed), so
+    # it defaults off instead of forcing every scan to need one. Enabling
+    # it without `judge:` set raises a clear config error, not a no-op.
     enabled: bool = False
     types: list[FactType] = Field(default_factory=lambda: list(_ALL_FACT_TYPES))
     severity: Severity = "error"
@@ -101,11 +86,9 @@ class ChecksConfig(_StrictModel):
 
 
 class HealthWeights(_StrictModel):
-    # Spec section 11's defaults, summing to 1.0 -- a collection flagged at
-    # 100% on every dimension at once scores exactly 0, not some other
-    # number a non-obvious rounding choice might produce. Not required to
-    # sum to 1 if a user overrides them (scoring/health.py's compute_health
-    # clamps to [0, 100] regardless), but the defaults do.
+    # Defaults sum to 1.0, so 100% flagged on every dimension scores
+    # exactly 0. Not required to sum to 1 if a user overrides them
+    # (compute_health clamps to [0, 100] regardless).
     duplicates: float = 0.15
     stale_versions: float = 0.30
     chunking_damage: float = 0.20
@@ -131,11 +114,9 @@ class TargetConfig(_StrictModel):
     method: str = "POST"
     answer_path: str = "$.answer"
     contexts_path: str = "$.contexts"
-    # Only applies to type == "http" — a plain Python function call has no
-    # cross-platform-safe wall-clock timeout mechanism without extra
-    # threading complexity (signal-based timeouts don't work on Windows),
-    # a deliberate v0.1 scope decision, not an oversight: a client
-    # callable that can hang needs its own internal timeout.
+    # Only applies to type == "http" — a Python callable has no
+    # cross-platform wall-clock timeout without extra threading complexity
+    # (signal-based timeouts don't work on Windows); it needs its own.
     timeout: float = 30.0
 
     @model_validator(mode="after")

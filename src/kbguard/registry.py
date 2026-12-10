@@ -4,19 +4,11 @@ from typing import Literal
 from kbguard.adapters.base import VectorStoreAdapter
 from kbguard.checks.base import Check
 
-# A new store/check/metric is "one file" because it only ever needs to
-# register itself in one of these groups — kbguard's own built-in adapters
-# (chroma, pgvector, ...) and checks (duplicates, ...) register the exact
-# same way a third-party package would, via its own pyproject.toml.
-#
-# This is also what keeps an optional, heavy dependency honestly optional:
-# checks/duplicates.py imports faiss/datasketch at module level (it
-# genuinely needs them, same as adapters/chroma.py needing chromadb) — but
-# that module is only ever imported when load_check("duplicates") actually
-# runs, so a user who never enables the duplicates check never pays for
-# importing those libraries. "metrics" group is added once
-# evals/metrics/base.py exists (Week 3) — same mechanism, not wired up
-# until there's a Metric type to return.
+# kbguard's own built-in adapters/checks register via entry points the
+# same way a third-party package would, via its own pyproject.toml. This
+# also keeps heavy optional deps honest: a check's module (and its
+# faiss/datasketch-style imports) is only imported when load_check()
+# actually runs, so disabled checks never pay the import cost.
 _GROUPS: dict[str, str] = {
     "adapters": "kbguard.adapters",
     "checks": "kbguard.checks",

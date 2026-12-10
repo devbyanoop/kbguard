@@ -4,10 +4,8 @@ from typing import Any
 
 from kbguard.judge.cache import JudgeCache
 
-# One real call plus one retry, per spec section 10 ("one retry on parse
-# failure") — written as an explicit bounded loop, not a silent swallow, so
-# a persistently malformed response raises JudgeError instead of quietly
-# becoming None somewhere downstream.
+# One real call plus one retry on parse failure — an explicit bounded
+# loop, not a silent swallow, so a persistently malformed response raises.
 _MAX_ATTEMPTS = 2
 
 
@@ -22,11 +20,9 @@ class JudgeClient:
     pinned model is OpenAI, Anthropic, or a local Ollama model, via
     litellm's model-string routing (e.g. "gpt-4o-mini", "ollama/llama3").
 
-    `litellm` is imported lazily, inside `_call`, not at module level —
-    same "optional extra genuinely stays optional" pattern as
-    ingest/embeddings.py's `_litellm_embedder`: a JudgeClient can be
-    constructed, and even hit the cache on a repeat request, without
-    `litellm` ever being imported.
+    `litellm` is imported lazily inside `_call`, not at module level, so
+    a JudgeClient can be constructed (and even hit the cache) without
+    litellm ever being imported.
     """
 
     def __init__(self, model: str, cache: JudgeCache) -> None:
@@ -71,24 +67,15 @@ class JudgeClient:
                     {"role": "user", "content": prompt},
                 ],
                 response_format={"type": "json_object"},
-                # LLM-as-judge calls should be as reproducible as the provider
-                # allows -- a judge whose verdict flips between identical calls
-                # undermines every check that relies on it. temperature=0 asks
-                # for the model's most likely token at each step instead of
-                # sampling; it reduces but does not guarantee determinism (see
-                # judge/calibrate.py's whole reason for existing).
+                # temperature=0 asks for the most likely token instead of
+                # sampling — reduces but doesn't guarantee determinism
+                # (see judge/calibrate.py).
                 temperature=0.0,
             )
         except openai.OpenAIError as exc:
-            # litellm maps every provider's own exception (missing/invalid
-            # key, rate limit, timeout, connection refused, ...) onto this
-            # one real shared base -- confirmed by hand via each class's
-            # __mro__ before relying on it here, same as elsewhere in this
-            # project. Without this, a bad or missing API key surfaces as a
-            # full raw traceback through the CLI instead of a clean message
-            # (confirmed by hand: `Error: ...` only happens for exceptions
-            # cli.py's _USER_FACING_ERRORS already knows about, and this
-            # one wasn't in it before).
+            # litellm maps every provider's exception (bad/missing key,
+            # rate limit, timeout, ...) onto this one shared base, so a
+            # bad API key surfaces as a clean message, not a raw traceback.
             raise JudgeError(f"judge ({self.model}) call failed: {exc}") from exc
 
         content = response.choices[0].message.content
