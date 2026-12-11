@@ -9,6 +9,7 @@ import pandas as pd
 
 from kbguard.checks.base import JudgeLike
 from kbguard.ingest.snapshot import SnapshotReader
+from kbguard.judge.client import JudgeBudgetExceeded
 
 # Reproducible sampling across repeated generate() calls on the same
 # snapshot. Not security-sensitive.
@@ -57,7 +58,10 @@ def generate(snapshot: SnapshotReader, n: int, judge: JudgeLike) -> pd.DataFrame
             "Don't ask something answerable without it.\n\n"
             f"Text: {chunk.text!r}"
         )
-        response = judge.ask_json(prompt, _SCHEMA_HINT)
+        try:
+            response = judge.ask_json(prompt, _SCHEMA_HINT)
+        except JudgeBudgetExceeded:
+            continue
         question = response.get("question")
         if not question:
             continue  # a judge that returns no usable question for this chunk is simply skipped

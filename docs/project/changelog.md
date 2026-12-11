@@ -8,6 +8,7 @@ All notable changes to kbguard are recorded here, following [Keep a Changelog](h
 - The judge cache is now one file, `.kbguard/judge_cache.sqlite`, instead of one per snapshot, so re-scanning unchanged content makes no new LLM calls.
 
 ### Added
+- `kbguard scan --dry-run` reports how many LLM calls a scan would make, and `judge.max_calls` caps them.
 - `judge.provider` (`openai`, `anthropic`, `groq`, `ollama`), each with a default model, plus `judge.api_key_env` and `judge.base_url`. Existing `judge.model` strings work unchanged.
 - `--provider` and `--model` flags on `scan`, `golden generate`, `calibrate` and `eval`.
 - `kbguard doctor`, which checks the config, the store connection and the judge.

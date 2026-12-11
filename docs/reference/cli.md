@@ -31,7 +31,7 @@ Checks that the config parses, the store is reachable and the collection exists,
 ## `kbguard scan`
 
 ```bash
-kbguard scan --collection <name> [--config kbguard.yaml]
+kbguard scan --collection <name> [--config kbguard.yaml] [--dry-run]
 ```
 
 Connects to the configured adapter, pulls every chunk, writes a new snapshot at `.kbguard/snapshots/<timestamp>_<collection>/`, then runs every check whose `checks.<name>.enabled` is `true` against that snapshot, computes the health score, and writes `results.json` + `report.html` into the same snapshot directory. A real run against the bundled example corpus:
@@ -41,6 +41,8 @@ Wrote snapshot '2026-10-20T06-47-31_demo': 17 chunks -> .kbguard\snapshots\2026-
 ```
 
 Checks run in a fixed order (`duplicates`, `stale_versions`, `chunking_damage`, `contradictions`) — the only four wired into this command today. A third-party check registered via the same `kbguard.checks` entry-point group still works when invoked directly through `registry.load_check`, it just isn't automatically included in `scan`'s pipeline yet (a real, documented v0.1 scope limit).
+
+`--dry-run` reads the collection and reports how many new judge calls the scan would make, without making any or writing a snapshot.
 
 ## `kbguard report`
 

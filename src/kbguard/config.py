@@ -105,6 +105,8 @@ class JudgeConfig(_StrictModel):
     model: str | None = None
     api_key_env: str | None = None  # defaults to the provider's usual variable
     base_url: str | None = None  # proxy, gateway or self-hosted endpoint
+    # Most new (uncached) judge calls one run may make; None = no limit.
+    max_calls: int | None = Field(default=None, ge=0)
     calibration_set: Path | None = None
     min_agreement: float = 0.8
 

@@ -72,3 +72,48 @@ def test_a_second_scan_of_unchanged_data_makes_no_new_judge_calls(
 
     assert first == 3
     assert len(llm_calls) == first
+
+
+def test_max_calls_stops_judging_and_says_so(tmp_path: Path, llm_calls: list[dict]) -> None:
+    config = _write_config(tmp_path, judge_extra="  max_calls: 2\n")
+
+    result = _scan(config)
+
+    assert len(llm_calls) == 2
+    assert "max_calls" in result.output
+    assert "1 candidate pair" in result.output
+
+
+def test_the_next_scan_continues_where_the_limit_stopped(
+    tmp_path: Path, llm_calls: list[dict]
+) -> None:
+    config = _write_config(tmp_path, judge_extra="  max_calls: 2\n")
+
+    _scan(config)
+    time.sleep(1.1)
+    result = _scan(config)
+
+    assert len(llm_calls) == 3  # only the pair that was skipped
+    assert "max_calls" not in result.output
+
+
+def test_dry_run_counts_judge_calls_without_making_any(
+    tmp_path: Path, llm_calls: list[dict]
+) -> None:
+    config = _write_config(tmp_path)
+
+    result = _scan(config, "--dry-run")
+
+    assert llm_calls == []
+    assert "3 chunks" in result.output
+    assert "up to 3 new judge calls" in result.output
+    assert not (tmp_path / ".kbguard" / "snapshots").exists()
+
+
+def test_dry_run_subtracts_cached_answers(tmp_path: Path, llm_calls: list[dict]) -> None:
+    config = _write_config(tmp_path)
+    _scan(config)
+
+    result = _scan(config, "--dry-run")
+
+    assert "up to 0 new judge calls" in result.output

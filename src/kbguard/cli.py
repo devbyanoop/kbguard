@@ -1,3 +1,4 @@
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from kbguard.ingest.metadata import MetadataMappingError
 from kbguard.ingest.snapshot import SnapshotError, SnapshotReader, SnapshotWriter, append_findings
 from kbguard.judge.cache import JudgeCache
 from kbguard.judge.calibrate import calibrate as run_calibration
-from kbguard.judge.client import JudgeClient, JudgeError
+from kbguard.judge.client import DryRunJudge, JudgeClient, JudgeError
 from kbguard.judge.providers import override_judge, resolve_model
 from kbguard.models import EvalResult, Finding, Snapshot
 from kbguard.registry import RegistryError, load_adapter, load_check
@@ -99,12 +100,22 @@ def _load_config(path: Path, provider: str | None, model: str | None) -> KBGuard
 
 def _build_judge(config: JudgeConfig) -> JudgeClient:
     llm = resolve_model(config)
-    overrides = {"api_key_env": llm.api_key_env, "base_url": llm.base_url}
+    overrides = {"api_key_env": llm.api_key_env, "base_url": llm.base_url, "max_calls": config.max_calls}
     return JudgeClient(
         model=llm.model,
         cache=JudgeCache(_JUDGE_CACHE_PATH),
-        **{key: value for key, value in overrides.items() if value is not None},
+        **{key: value for key, value in overrides.items() if value is not None},  # type: ignore[arg-type]
     )
+
+
+def _warn_if_limited(judge: Any, what: str) -> None:
+    skipped = getattr(judge, "skipped_calls", 0)
+    if skipped:
+        typer.echo(
+            f"Warning: judge.max_calls ({judge.max_calls}) reached, so {skipped} {what}(s) were skipped. "
+            "Run again to continue; answers so far are cached.",
+            err=True,
+        )
 
 
 def _resolve_snapshot_path(collection: str, snapshot_id: str | None) -> Path:
@@ -189,6 +200,57 @@ def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str
 
     if findings:
         append_findings(snapshot_path, findings)
+    _warn_if_limited(judge, "candidate pair")
+
+
+def _connect_adapter(cfg: KBGuardConfig, name: str) -> VectorStoreAdapter:
+    adapter = load_adapter(name)()
+    connect_settings = dict(cfg.store.settings)
+    if cfg.store.text_field is not None:
+        # Sibling of store.settings in the config schema — merged in so
+        # every adapter sees it as a plain settings key uniformly.
+        connect_settings["text_field"] = cfg.store.text_field
+    adapter.connect(**connect_settings)
+    return adapter
+
+
+def _write_snapshot(
+    cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str, snapshot_path: Path
+) -> Snapshot:
+    embedder = get_embedder(cfg.embeddings)
+    writer = SnapshotWriter(
+        snapshot_path, collection, cfg.store.adapter, cfg.embeddings.model, iteration_mode=adapter.iteration_mode
+    )
+    for chunk in export_chunks(adapter, collection, cfg.metadata_map, embedder, cfg.embeddings.reuse_stored):
+        writer.write_chunk(chunk)
+    return writer.close()
+
+
+def _dry_run(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str) -> str:
+    """Reads the collection into a throwaway snapshot and counts the judge
+    calls a real scan would make."""
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot_path = Path(tmp) / "dry-run"
+        snapshot = _write_snapshot(cfg, adapter, collection, snapshot_path)
+        header = f"Dry run: {snapshot.chunk_count} chunks. Nothing was written."
+
+        check_config = cfg.checks.contradictions
+        if not check_config.enabled:
+            return f"{header}\nNo judge calls: the contradictions check is disabled."
+        if cfg.judge is None:
+            raise ConfigError("judge: must be configured to run the contradictions check")
+
+        judge = DryRunJudge(_build_judge(cfg.judge))
+        ctx = CheckContext(config=check_config, judge=judge)
+        list(load_check("contradictions")().run(SnapshotReader(snapshot_path), ctx))
+
+    summary = (
+        f"{header}\ncontradictions: {judge.total} candidate pair(s), {judge.total - judge.new} already cached, "
+        f"up to {judge.new} new judge calls to {judge.model}."
+    )
+    if cfg.judge.max_calls is not None and judge.new > cfg.judge.max_calls:
+        summary += f"\njudge.max_calls would stop it after {cfg.judge.max_calls}."
+    return summary
 
 
 def _write_report(cfg: KBGuardConfig, snapshot: Snapshot, snapshot_path: Path) -> None:
@@ -207,33 +269,21 @@ def scan(
     config: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--config", help="Path to kbguard.yaml"),
     provider: str | None = _PROVIDER_OPTION,
     model: str | None = _MODEL_OPTION,
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only report how many judge calls a scan would make"),
 ) -> None:
     """Pull a collection through its configured adapter, run every enabled
     check, and write a snapshot plus results.json/report.html."""
     try:
         cfg = _load_config(config, provider, model)
 
-        adapter = load_adapter(cfg.store.adapter)()
-        connect_settings = dict(cfg.store.settings)
-        if cfg.store.text_field is not None:
-            # Sibling of store.settings in the config schema — merged in so
-            # every adapter sees it as a plain settings key uniformly.
-            connect_settings["text_field"] = cfg.store.text_field
-        adapter.connect(**connect_settings)
-
-        embedder = get_embedder(cfg.embeddings)
+        adapter = _connect_adapter(cfg, cfg.store.adapter)
+        if dry_run:
+            typer.echo(_dry_run(cfg, adapter, collection))
+            return
 
         snapshot_id = f"{datetime.now(timezone.utc):%Y-%m-%dT%H-%M-%S}_{collection}"
         snapshot_path = Path(".kbguard") / "snapshots" / snapshot_id
-        writer = SnapshotWriter(
-            snapshot_path, collection, cfg.store.adapter, cfg.embeddings.model, iteration_mode=adapter.iteration_mode
-        )
-
-        chunks = export_chunks(adapter, collection, cfg.metadata_map, embedder, cfg.embeddings.reuse_stored)
-        for chunk in chunks:
-            writer.write_chunk(chunk)
-
-        snapshot = writer.close()
+        snapshot = _write_snapshot(cfg, adapter, collection, snapshot_path)
 
         _run_checks(cfg, adapter, collection, snapshot_path)
         _write_report(cfg, snapshot, snapshot_path)
@@ -303,11 +353,7 @@ def doctor(
 def _check_store(cfg: KBGuardConfig) -> bool:
     name, collection = cfg.store.adapter, cfg.store.collection
     try:
-        adapter = load_adapter(name)()
-        connect_settings = dict(cfg.store.settings)
-        if cfg.store.text_field is not None:
-            connect_settings["text_field"] = cfg.store.text_field
-        adapter.connect(**connect_settings)
+        adapter = _connect_adapter(cfg, name)
         count = adapter.count(collection)
     except Exception as exc:  # noqa: BLE001 -- a diagnostic reports every failure, never crashes on one
         typer.echo(f"[fail] store: {name}, collection {collection!r}: {exc}")
@@ -355,6 +401,7 @@ def golden_generate(
         judge = _build_judge(cfg.judge)
 
         df = generate_golden(reader, n, judge)
+        _warn_if_limited(judge, "chunk")
         out.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out, index=False)
     except _USER_FACING_ERRORS as exc:
@@ -454,11 +501,7 @@ def eval_command(
         if not golden:
             raise ConfigError(f"no golden rows found at {cfg.evals.golden}")
 
-        adapter = load_adapter(manifest["adapter"])()
-        connect_settings = dict(cfg.store.settings)
-        if cfg.store.text_field is not None:
-            connect_settings["text_field"] = cfg.store.text_field
-        adapter.connect(**connect_settings)
+        adapter = _connect_adapter(cfg, manifest["adapter"])
         embedder = get_embedder(cfg.embeddings)
 
         eval_results = evaluate_retrieval(golden, adapter, collection, reader, cfg.evals.k, embedder)

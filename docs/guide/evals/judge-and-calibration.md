@@ -34,6 +34,31 @@ Calibration belongs to one model. After switching, run `kbguard calibrate` again
 
 Claude users who need embeddings: Anthropic has no embeddings API, so keep the default local `sentence-transformers` model.
 
+## Controlling cost
+
+See how many LLM calls a scan would make, without making any:
+
+```bash
+kbguard scan --collection demo --dry-run
+```
+
+```text
+Dry run: 17 chunks. Nothing was written.
+contradictions: 1 candidate pair(s), 0 already cached, up to 1 new judge calls to anthropic/claude-haiku-5-5.
+```
+
+A dry run still reads the whole collection, and computes embeddings for any chunk that has none stored.
+
+To cap a run, set a limit:
+
+```yaml
+judge:
+  provider: anthropic
+  max_calls: 200
+```
+
+Cached answers don't count. When the limit is reached, `scan` and `golden generate` skip the rest and print a warning; running again picks up where it stopped. A report from a limited scan can be missing contradictions, so don't use one as a CI baseline. The limit doesn't cover the ragas/deepeval metrics run by `eval`.
+
 ## `JudgeClient` (built)
 
 One `JudgeClient` (`judge/client.py`), used by contradiction confirmation and answer metrics that accept a custom LLM:

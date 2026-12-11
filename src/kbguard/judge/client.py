@@ -1,5 +1,6 @@
 import hashlib
 import json
+import threading
 from typing import Any
 
 from kbguard.judge.cache import JudgeCache
@@ -14,6 +15,10 @@ class JudgeError(Exception):
     """Raised when the configured judge provider's library isn't installed,
     the judge returns an empty response, or it returns non-JSON output on
     every attempt."""
+
+
+class JudgeBudgetExceeded(JudgeError):
+    """Raised instead of making a call that would go over judge.max_calls."""
 
 
 class JudgeClient:
@@ -33,20 +38,35 @@ class JudgeClient:
         *,
         api_key_env: str | None = None,
         base_url: str | None = None,
+        max_calls: int | None = None,
     ) -> None:
+        self.max_calls = max_calls
+        self.calls_made = 0
+        self.skipped_calls = 0
+        self._count_lock = threading.Lock()
         self.model = model
         self.llm = ResolvedModel(model=model, api_key_env=api_key_env, base_url=base_url)
         self._cache = cache
 
     def ask_json(self, prompt: str, schema_hint: str) -> dict[str, Any]:
-        cache_key = _request_hash(self.llm, prompt, schema_hint)
-        cached = self._cache.get(cache_key)
+        cached = self.cached(prompt, schema_hint)
         if cached is not None:
-            return cached  # type: ignore[no-any-return]
+            return cached
 
+        self._claim_call()
         parsed = self._ask_uncached(prompt, schema_hint)
-        self._cache.set(cache_key, parsed)
+        self._cache.set(_request_hash(self.llm, prompt, schema_hint), parsed)
         return parsed
+
+    def cached(self, prompt: str, schema_hint: str) -> dict[str, Any] | None:
+        return self._cache.get(_request_hash(self.llm, prompt, schema_hint))
+
+    def _claim_call(self) -> None:
+        with self._count_lock:
+            if self.max_calls is not None and self.calls_made >= self.max_calls:
+                self.skipped_calls += 1
+                raise JudgeBudgetExceeded(f"judge.max_calls ({self.max_calls}) reached")
+            self.calls_made += 1
 
     def ping(self) -> None:
         """One small real call, bypassing the cache — raises JudgeError if
@@ -98,6 +118,26 @@ class JudgeClient:
         if not content:
             raise JudgeError(f"judge ({self.model}) returned an empty response")
         return content  # type: ignore[no-any-return]
+
+
+class DryRunJudge:
+    """Stands in for a JudgeClient to count the calls a run would make,
+    without making any. Unanswered prompts get "no conflict", so every
+    candidate is counted: the result is an upper bound."""
+
+    def __init__(self, judge: JudgeClient) -> None:
+        self._judge = judge
+        self.model = judge.model
+        self.total = 0
+        self.new = 0
+
+    def ask_json(self, prompt: str, schema_hint: str) -> dict[str, Any]:
+        self.total += 1
+        cached = self._judge.cached(prompt, schema_hint)
+        if cached is not None:
+            return cached
+        self.new += 1
+        return {"conflict": False}
 
 
 def _parse_json_object(content: str) -> dict[str, Any]:

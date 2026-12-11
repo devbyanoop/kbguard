@@ -114,6 +114,7 @@ Weights for the [health score](../guide/health-score.md) formula. Don't need to 
 | `model` | string \| null | the provider's default | Without `provider`, a full [litellm model string](https://docs.litellm.ai/docs/providers). |
 | `api_key_env` | string \| null | the provider's usual variable | Name of the environment variable holding the key. |
 | `base_url` | string \| null | `null` | For a proxy, gateway or self-hosted endpoint. |
+| `max_calls` | int \| null | `null` | Most new LLM calls one `scan` or `golden generate` may make. See [Controlling cost](evals/judge-and-calibration.md#controlling-cost). |
 | `calibration_set` | path \| null | `null` | |
 | `min_agreement` | float | `0.8` | |
 

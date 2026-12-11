@@ -12,6 +12,7 @@ import numpy.typing as npt
 from kbguard.checks.base import CheckContext, JudgeLike
 from kbguard.config import ContradictionsCheckConfig, FactType
 from kbguard.ingest.snapshot import SnapshotReader
+from kbguard.judge.client import JudgeBudgetExceeded
 from kbguard.models import Chunk, Finding, Severity, compute_fingerprint
 
 # Chunks are clustered by cosine similarity before fact extraction — a
@@ -111,7 +112,10 @@ class ContradictionsCheck:
                 fingerprint = _fingerprint(fact_a, fact_b)
                 if fingerprint in reported:
                     continue
-                finding = _confirm(fact_a, fact_b, chunks, ctx.judge, config.severity)
+                try:
+                    finding = _confirm(fact_a, fact_b, chunks, ctx.judge, config.severity)
+                except JudgeBudgetExceeded:
+                    continue  # the caller reports the skip; later pairs may be cached
                 if finding is not None:
                     reported.add(fingerprint)
                     yield finding
