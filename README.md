@@ -67,7 +67,12 @@ Wrote snapshot '2026-10-20T06-47-31_demo': 17 chunks -> .kbguard\snapshots\2026-
 
 Open `report.html` in the printed snapshot directory — you'll see a health score of **86** and 10 real findings (2 duplicate pairs, 1 stale-version pair, 7 chunking-damage findings) across the corpus's deliberately planted problems. Full walkthrough, including evals/golden sets/CI gating, in [Quickstart](docs/getting-started/quickstart.md).
 
-Pointing this at your own store is a config change, not a code change — set `store.adapter` and `store.settings` in `kbguard.yaml` to your real vector database and rerun `kbguard scan`.
+Pointing this at your own store is a config change, not a code change. Generate a starter `kbguard.yaml`, edit its connection settings, and check them:
+
+```bash
+kbguard init --adapter qdrant --collection my_docs
+kbguard doctor
+```
 
 ## Choosing an LLM provider
 

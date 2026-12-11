@@ -11,6 +11,7 @@
 | `kbguard calibrate` | Scores the judge against human labels, writes the calibration cache | Done |
 | `kbguard diff` | Compares two snapshots, non-zero exit on regression | Done |
 | `kbguard doctor` | Checks the config, the vector store connection and the judge | Done |
+| `kbguard init` | Writes a starter `kbguard.yaml` | Done |
 
 See [Roadmap & status](../project/roadmap.md) for current build state.
 
@@ -19,6 +20,14 @@ See [Roadmap & status](../project/roadmap.md) for current build state.
 `scan`, `golden generate`, `calibrate`, `eval` and `doctor` accept `--provider` and `--model`, which override the `judge:` section for that run. Changing the provider also drops the config's `model`, `api_key_env` and `base_url`, since those belong to the old one. See [Choosing a provider](../guide/evals/judge-and-calibration.md#choosing-a-provider).
 
 All commands load `.env` from the current directory.
+
+## `kbguard init`
+
+```bash
+kbguard init [--adapter chroma|pgvector|qdrant|pinecone] [--collection <name>] [--provider <name>] [--out kbguard.yaml] [--force]
+```
+
+Writes a commented starter config. With `--provider`, it also configures the judge and turns on the `contradictions` check. It won't overwrite an existing file without `--force`.
 
 ## `kbguard doctor`
 

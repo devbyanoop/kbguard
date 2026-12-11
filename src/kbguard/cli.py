@@ -31,6 +31,7 @@ from kbguard.report.html import render_html
 from kbguard.report.results import ScanResults
 from kbguard.scoring.diff import diff_snapshots, load_suppressions
 from kbguard.scoring.health import compute_health, summarize_findings
+from kbguard.starter_config import ADAPTERS, starter_config
 
 app = typer.Typer()
 golden_app = typer.Typer()
@@ -332,6 +333,33 @@ def report(
         raise typer.Exit(code=1) from exc
 
     typer.echo(f"Regenerated report for snapshot {snapshot_id!r} -> {snapshot_path / 'report.html'}")
+
+
+@app.command()
+def init(
+    adapter: str = typer.Option("chroma", "--adapter", help=f"Your vector store: {', '.join(ADAPTERS)}"),
+    collection: str = typer.Option("my_collection", "--collection", help="Collection to scan"),
+    provider: str | None = typer.Option(
+        None, "--provider", help="LLM provider for contradiction checks: openai, anthropic, groq or ollama"
+    ),
+    out: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--out", help="Where to write the config"),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing file"),
+) -> None:
+    """Writes a starter kbguard.yaml."""
+    try:
+        if adapter not in ADAPTERS:
+            raise ConfigError(f"unknown adapter {adapter!r} -- choose one of: {', '.join(ADAPTERS)}")
+        if provider is not None:
+            JudgeConfig.model_validate({"provider": provider})
+        if out.exists() and not force:
+            raise ConfigError(f"{out} already exists -- pass --force to overwrite it")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(starter_config(adapter, collection, provider), encoding="utf-8")
+    except _USER_FACING_ERRORS as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Wrote {out}. Next: edit the store settings in it, then run `kbguard doctor`.")
 
 
 @app.command()
