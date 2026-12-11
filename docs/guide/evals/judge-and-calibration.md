@@ -49,10 +49,7 @@ class JudgeClient:
 - **Parameters a model rejects are dropped.** The judge asks for `temperature=0`; newer Claude and GPT-5 models don't accept it, so it is left out for them. Their verdicts can vary more between runs, which is one more reason to calibrate.
 - **Rate limits and timeouts are retried** with backoff, up to 3 times.
 - **Exactly one retry** on a malformed response (2 attempts total) — not a silent fallback to `None`. A judge that's still returning non-JSON after the retry raises `JudgeError`, so a persistently broken judge surfaces as a clear error rather than a `None` propagating confusingly downstream.
-- **Cached by request hash** (`sha256` of model + prompt + schema hint, plus `base_url` if set) in a `JudgeCache`, a small sqlite file living inside one snapshot's own directory.
-
-!!! note "The cache is scoped to one snapshot, not across separate scans"
-    Each `kbguard scan` run writes a new, differently-named snapshot directory (see `cli.py`) — so a second scan always starts with a cold judge cache; it does **not** make re-scanning unchanged data free of new LLM calls. What it does buy: running checks, `report`, or `diff` more than once against the *same* already-written snapshot never re-pays for a judge call it already made — e.g. iterating on a report template, or re-running `contradictions` after tuning an unrelated threshold, costs zero additional judge calls. This is narrower than the architecture spec's section 10 wording ("cached ... in the snapshot") might suggest at a glance, and is called out explicitly here rather than left implied.
+- **Cached by request hash** (`sha256` of model + prompt + schema hint, plus `base_url` if set) in `.kbguard/judge_cache.sqlite`, shared by every command and scan. Re-scanning unchanged content makes no new LLM calls; only changed or new chunks are judged. Delete the file to force fresh answers.
 
 ## Calibration
 

@@ -93,8 +93,7 @@ Every snapshot directory (`.kbguard/snapshots/<id>/`) ends up with:
 | `chunks.parquet`, `vectors.npy`, `index.sqlite` | `scan` | The raw scanned data — see `ingest/snapshot.py` |
 | `manifest.json` | `scan` | Snapshot id, collection, adapter, chunk/finding counts, `iteration_mode` (`"full"` or `"sampled"`) |
 | `findings.jsonl` | `scan` (checks), readable by `report` | Every finding every enabled check produced |
-| `judge_cache.sqlite` | `scan`, if `judge:` is configured | Judge responses cached by request hash — see [Judge & calibration](../guide/evals/judge-and-calibration.md) |
 | `results.json` | `scan`, `report`, and `eval` | `ScanResults`: snapshot metadata + health score + findings + eval results |
 | `report.html` | `scan`, `report`, and `eval` | The human-readable report — three tabs: Summary (plain-language verdict + top issues), Engineering (findings grouped by check/severity, each enriched with source/snippet/suggested action), Trend (health over every past scan of this collection) |
 
-One file lives *outside* any specific snapshot: `.kbguard/calibration.json`, written only by `calibrate` and read only by `eval` — not per-snapshot, since recalibrating is a deliberate, infrequent human action that should apply regardless of which snapshot you're evaluating next.
+Two files live *outside* any specific snapshot. `.kbguard/judge_cache.sqlite` holds judge responses, shared across scans so unchanged content isn't judged twice. `.kbguard/calibration.json`, written only by `calibrate` and read only by `eval` — not per-snapshot, since recalibrating is a deliberate, infrequent human action that should apply regardless of which snapshot you're evaluating next.

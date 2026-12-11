@@ -38,6 +38,9 @@ app.add_typer(golden_app, name="golden")
 _DEFAULT_CONFIG_PATH = Path("kbguard.yaml")
 _DEFAULT_IGNORE_PATH = Path("kbguard.ignore.yaml")
 _CALIBRATION_PATH = Path(".kbguard") / "calibration.json"
+# Shared by every command and snapshot: the key covers the model and the
+# full prompt, so unchanged content is never judged (or paid for) twice.
+_JUDGE_CACHE_PATH = Path(".kbguard") / "judge_cache.sqlite"
 
 _PROVIDER_OPTION = typer.Option(
     None, "--provider", help="Override judge.provider: openai, anthropic, groq or ollama"
@@ -94,12 +97,12 @@ def _load_config(path: Path, provider: str | None, model: str | None) -> KBGuard
     return cfg
 
 
-def _build_judge(config: JudgeConfig, cache_path: Path) -> JudgeClient:
+def _build_judge(config: JudgeConfig) -> JudgeClient:
     llm = resolve_model(config)
     overrides = {"api_key_env": llm.api_key_env, "base_url": llm.base_url}
     return JudgeClient(
         model=llm.model,
-        cache=JudgeCache(cache_path),
+        cache=JudgeCache(_JUDGE_CACHE_PATH),
         **{key: value for key, value in overrides.items() if value is not None},
     )
 
@@ -173,7 +176,7 @@ def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str
 
     judge = None
     if cfg.judge is not None:
-        judge = _build_judge(cfg.judge, snapshot_path / "judge_cache.sqlite")
+        judge = _build_judge(cfg.judge)
 
     findings: list[Finding] = []
     for name in _BUILTIN_CHECK_NAMES:
@@ -319,7 +322,7 @@ def _check_judge(cfg: KBGuardConfig) -> bool:
         return True
     llm = resolve_model(cfg.judge)
     try:
-        _build_judge(cfg.judge, Path(".kbguard") / "doctor_cache.sqlite").ping()  # ping never uses the cache
+        _build_judge(cfg.judge).ping()  # ping never uses the cache
     except (JudgeError, ConfigError) as exc:
         typer.echo(f"[fail] judge: {exc}")
         key_env = llm.expected_key_env()
@@ -349,7 +352,7 @@ def golden_generate(
 
         snapshot_path = _resolve_snapshot_path(collection, snapshot_id)
         reader = SnapshotReader(snapshot_path)
-        judge = _build_judge(cfg.judge, snapshot_path / "judge_cache.sqlite")
+        judge = _build_judge(cfg.judge)
 
         df = generate_golden(reader, n, judge)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -393,7 +396,7 @@ def calibrate_command(
         if cfg.judge is None:
             raise ConfigError("judge: must be configured in kbguard.yaml to run `kbguard calibrate`")
 
-        judge = _build_judge(cfg.judge, Path(".kbguard") / "calibrate_cache.sqlite")
+        judge = _build_judge(cfg.judge)
         result = run_calibration(labels, judge, _CALIBRATION_PATH)
     except _USER_FACING_ERRORS as exc:
         typer.echo(f"Error: {exc}", err=True)
@@ -467,7 +470,7 @@ def eval_command(
                 raise ConfigError("target: must be configured to run answer-quality metrics (evals.metrics)")
             _check_calibration_gate(cfg)
 
-            judge = _build_judge(cfg.judge, snapshot_path / "judge_cache.sqlite")
+            judge = _build_judge(cfg.judge)
             target = RagTarget(cfg.target)
             metrics = [_load_metric_plugin(name, embedder) for name in cfg.evals.metrics]
 

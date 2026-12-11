@@ -5,13 +5,9 @@ from typing import Any
 
 
 class JudgeCache:
-    """Persists judge responses keyed by request hash, as a sqlite file
-    inside one snapshot's own directory.
-
-    Scoped to one snapshot, not shared across `kbguard scan` runs — each
-    scan gets a fresh cache. What this buys: re-running checks/report/diff
-    against the same already-written snapshot never re-pays for a judge
-    call it already made.
+    """Persists judge responses keyed by request hash in a sqlite file.
+    The CLI uses one file for the whole project, so a re-scan only pays for
+    content that changed.
     """
 
     def __init__(self, path: Path) -> None:
@@ -37,6 +33,7 @@ class JudgeCache:
             conn.close()
 
     def _connect(self) -> sqlite3.Connection:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self._path)
         conn.execute("CREATE TABLE IF NOT EXISTS judge_cache (key TEXT PRIMARY KEY, response TEXT NOT NULL)")
         return conn
