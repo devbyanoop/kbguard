@@ -7,7 +7,6 @@ from itertools import combinations
 from typing import Any, cast
 
 import numpy as np
-import numpy.typing as npt
 
 from kbguard.checks.base import CheckContext, JudgeLike
 from kbguard.config import ContradictionsCheckConfig, FactType
@@ -17,12 +16,14 @@ from kbguard.judge.parallel import map_in_order
 from kbguard.models import Chunk, Finding, Severity, compute_fingerprint
 
 # Chunks are clustered by cosine similarity before fact extraction — a
-# loose "same topic" grouping (0.6, well below duplicates.py's 0.97), done
-# with plain numpy since v0.1 doesn't need ANN scale. Brute-force O(n^2) is
-# a known v0.1 limit; revisit with faiss if it matters in practice.
+# loose "same topic" grouping (0.6, well below duplicates.py's 0.97). Every
+# pair is compared, but a block of rows at a time in numpy, which keeps it
+# quick into the tens of thousands of chunks without needing an ANN index.
 # 0.6 is picked from the one example corpus available (real pairs at 0.70/
 # 0.64, highest unrelated pair at 0.54) — revisit if a bigger corpus disagrees.
 _CLUSTER_COSINE_THRESHOLD = 0.6
+# Rows compared per matrix multiply: bounds memory to block x chunk_count.
+_CLUSTER_BLOCK_SIZE = 512
 
 _MONTH_NUMBERS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
@@ -129,46 +130,30 @@ class ContradictionsCheck:
                 yield finding
 
 
-def _cosine(a: npt.NDArray[np.float64], b: npt.NDArray[np.float64]) -> float:
-    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
-    if na == 0.0 or nb == 0.0:
-        return 0.0
-    return float(np.dot(a, b) / (na * nb))
-
-
-class _UnionFind:
-    """Same disjoint-set structure as duplicates.py's, duplicated rather
-    than imported so each check stays self-contained."""
-
-    def __init__(self, items: list[str]) -> None:
-        self._parent = {item: item for item in items}
-
-    def find(self, item: str) -> str:
-        root = item
-        while self._parent[root] != root:
-            root = self._parent[root]
-        while self._parent[item] != root:
-            self._parent[item], item = root, self._parent[item]
-        return root
-
-    def union(self, a: str, b: str) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            self._parent[ra] = rb
-
-
 def _cluster_by_embedding(chunks: dict[str, Chunk], vectors_by_id: dict[str, list[float]]) -> list[list[str]]:
+    """Connected groups of chunks, linking any two whose cosine similarity
+    reaches the threshold."""
     ids = [cid for cid in chunks if cid in vectors_by_id]
-    uf = _UnionFind(ids)
-    arrays = {cid: np.array(vectors_by_id[cid]) for cid in ids}
-    for i, a in enumerate(ids):
-        for b in ids[i + 1 :]:
-            if _cosine(arrays[a], arrays[b]) >= _CLUSTER_COSINE_THRESHOLD:
-                uf.union(a, b)
+    if not ids:
+        return []
 
-    groups: dict[str, list[str]] = defaultdict(list)
-    for cid in ids:
-        groups[uf.find(cid)].append(cid)
+    matrix = np.array([vectors_by_id[cid] for cid in ids], dtype=np.float64)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    # A zero vector stays zero, so it's similar to nothing.
+    unit = np.divide(matrix, norms, out=np.zeros_like(matrix), where=norms > 0)
+
+    labels = np.arange(len(ids))  # same label = same group
+    for start in range(0, len(ids), _CLUSTER_BLOCK_SIZE):
+        similar = unit[start : start + _CLUSTER_BLOCK_SIZE] @ unit.T >= _CLUSTER_COSINE_THRESHOLD
+        for row, neighbors in enumerate(similar, start=start):
+            linked = labels[neighbors]
+            linked = linked[linked != labels[row]]
+            if linked.size:
+                labels[np.isin(labels, linked)] = labels[row]
+
+    groups: dict[int, list[str]] = defaultdict(list)
+    for cid, label in zip(ids, labels.tolist(), strict=True):
+        groups[label].append(cid)
     return [sorted(members) for members in groups.values()]
 
 

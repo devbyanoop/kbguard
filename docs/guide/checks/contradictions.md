@@ -13,10 +13,10 @@ Each step narrows the field *before* any LLM call, so judge cost scales with the
 
 ### 1. Cluster by embedding similarity
 
-Chunks are grouped by cosine similarity ≥ 0.6 (union-find, same technique as [Duplicates](duplicates.md), much looser threshold — this is "roughly the same topic," not "near-duplicate"). Only clusters of 2+ chunks are examined further; a chunk with no topically-similar neighbor can't be compared to anything.
+Chunks are grouped by cosine similarity ≥ 0.6 (connected groups, with a much looser threshold than [Duplicates](duplicates.md) — this is "roughly the same topic," not "near-duplicate"). Only clusters of 2+ chunks are examined further; a chunk with no topically-similar neighbor can't be compared to anything.
 
 !!! note "0.6 isn't independently measured — it clears a real, measured gap"
-    No broad corpus of real contradicting-fact pairs was available to calibrate this threshold the way `duplicates.minhash_jaccard` was measured. It's picked to clear a real gap in the one corpus available: the two genuine same-topic pairs sit at cosine 0.7071 and 0.6402; the highest *unrelated* pair sits at 0.5432 (verified by hand — see `examples/policy_corpus/seed.py`'s pairwise comment). 0.6 clears both with real margin. This is also a real v0.1 scaling limit, done with plain numpy, not an ANN index: brute-force O(n²) cosine, fine for a demo corpus, not for a huge one — revisit with faiss if that ever matters in practice.
+    No broad corpus of real contradicting-fact pairs was available to calibrate this threshold the way `duplicates.minhash_jaccard` was measured. It's picked to clear a real gap in the one corpus available: the two genuine same-topic pairs sit at cosine 0.7071 and 0.6402; the highest *unrelated* pair sits at 0.5432 (verified by hand — see `examples/policy_corpus/seed.py`'s pairwise comment). 0.6 clears both with real margin.
 
 ### 2. Extract facts and a subject phrase
 
@@ -65,7 +65,7 @@ checks:
 
 - **Duration values aren't unit-converted.** `(1, "year")` and `(365, "day")` are never recognized as equal — a deliberate v0.1 simplification (leap years, "month" having no fixed day count add real complexity this corpus-driven build never needed to solve).
 - **Date coverage is narrow**: ISO (`2026-06-01`) and `Month D, YYYY` only — no slash formats, no relative dates.
-- **Clustering is brute-force**, not ANN-indexed — a real v0.1 scaling limit on a very large corpus, documented rather than hidden.
+- **Clustering compares every pair of chunks.** It's vectorized, so tens of thousands of chunks are fine, but time still grows with the square of the collection size.
 
 ## Verified against the real example corpus
 

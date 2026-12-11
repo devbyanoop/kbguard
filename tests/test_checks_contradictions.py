@@ -2,6 +2,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pytest
+
+from kbguard.checks import contradictions
 from kbguard.checks.base import CheckContext
 from kbguard.checks.contradictions import ContradictionsCheck, ContradictionsCheckError
 from kbguard.config import ContradictionsCheckConfig
@@ -331,3 +335,28 @@ def test_parallel_findings_come_out_in_the_same_order_as_serial(tmp_path: Path) 
     )
 
     assert [f.fingerprint for f in parallel] == [f.fingerprint for f in serial]
+
+
+def test_clustering_matches_a_pairwise_reference_across_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vectorized clustering must give the same connected groups as comparing
+    every pair one at a time, including chains that span two blocks."""
+    monkeypatch.setattr(contradictions, "_CLUSTER_BLOCK_SIZE", 7)
+    rng = np.random.default_rng(0)
+    vectors = {f"c{i}": rng.normal(size=4).tolist() for i in range(60)}
+    vectors["zero"] = [0.0, 0.0, 0.0, 0.0]
+    chunks = {cid: _chunk(cid, "text", vector) for cid, vector in vectors.items()}
+
+    def similar(a: str, b: str) -> bool:
+        x, y = np.array(vectors[a]), np.array(vectors[b])
+        norm = np.linalg.norm(x) * np.linalg.norm(y)
+        return bool(norm > 0 and np.dot(x, y) / norm >= contradictions._CLUSTER_COSINE_THRESHOLD)
+
+    expected: list[set[str]] = []
+    for cid in chunks:
+        linked = [group for group in expected if any(similar(cid, other) for other in group)]
+        merged = {cid}.union(*linked)
+        expected = [group for group in expected if group not in linked] + [merged]
+
+    actual = contradictions._cluster_by_embedding(chunks, vectors)
+
+    assert sorted(map(sorted, actual)) == sorted(map(sorted, expected))
