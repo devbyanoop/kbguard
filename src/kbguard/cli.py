@@ -61,9 +61,7 @@ _METRIC_PLUGINS = {
     "deepeval.context_recall": ("kbguard.evals.metrics.deepeval_plugin", "DeepevalContextualRecall"),
 }
 
-# Run in this order on every scan. A third-party check registered via the
-# same entry-point group still works via registry.load_check directly,
-# just isn't auto-included in `scan`'s pipeline yet (v0.1 scope limit).
+# Run in this order on every scan, followed by any under checks.plugins.
 _BUILTIN_CHECK_NAMES = ["duplicates", "stale_versions", "chunking_damage", "contradictions"]
 
 
@@ -180,7 +178,7 @@ def _load_metric_plugin(name: str, embedder: Any) -> Any:
 
 
 def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str, snapshot_path: Path) -> None:
-    """Runs every built-in check against the just-closed snapshot,
+    """Runs every enabled check against the just-closed snapshot,
     appending findings back into it. Needs a SnapshotReader, not the
     SnapshotWriter that just closed — see append_findings' docstring."""
     reader = SnapshotReader(snapshot_path)
@@ -189,12 +187,13 @@ def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str
     if cfg.judge is not None:
         judge = _build_judge(cfg.judge)
 
+    configured = [(name, getattr(cfg.checks, name)) for name in _BUILTIN_CHECK_NAMES]
+    configured += list(cfg.checks.plugins.items())
+    # Loaded before any runs, so a misspelled name fails before LLM calls.
+    checks = [(load_check(name)(), config) for name, config in configured if config.enabled]
+
     findings: list[Finding] = []
-    for name in _BUILTIN_CHECK_NAMES:
-        check_config = getattr(cfg.checks, name)
-        if not check_config.enabled:
-            continue
-        check = load_check(name)()
+    for check, check_config in checks:
         ctx = CheckContext(
             config=check_config,
             adapter=adapter,

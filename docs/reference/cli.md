@@ -40,7 +40,7 @@ Connects to the configured adapter, pulls every chunk, writes a new snapshot at 
 Wrote snapshot '2026-10-20T06-47-31_demo': 17 chunks -> .kbguard\snapshots\2026-10-20T06-47-31_demo (report.html, results.json)
 ```
 
-Checks run in a fixed order (`duplicates`, `stale_versions`, `chunking_damage`, `contradictions`) — the only four wired into this command today. A third-party check registered via the same `kbguard.checks` entry-point group still works when invoked directly through `registry.load_check`, it just isn't automatically included in `scan`'s pipeline yet (a real, documented v0.1 scope limit).
+Checks run in a fixed order (`duplicates`, `stale_versions`, `chunking_damage`, `contradictions`), followed by any third-party checks listed under `checks.plugins` — see [Writing a custom check](../guide/checks/custom-check.md).
 
 `--dry-run` reads the collection and reports how many new judge calls the scan would make, without making any or writing a snapshot.
 

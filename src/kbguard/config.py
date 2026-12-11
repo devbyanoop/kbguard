@@ -78,11 +78,31 @@ class ContradictionsCheckConfig(_StrictModel):
     severity: Severity = "error"
 
 
+class PluginCheckConfig(BaseModel):
+    """Settings for a third-party check. Unknown keys are kept, not
+    rejected: only the check itself knows what it accepts."""
+
+    model_config = ConfigDict(extra="allow")
+
+    enabled: bool = True
+    severity: Severity = "warn"
+
+
 class ChecksConfig(_StrictModel):
     duplicates: DuplicatesCheckConfig = DuplicatesCheckConfig()
     stale_versions: StaleVersionsCheckConfig = StaleVersionsCheckConfig()
     chunking_damage: ChunkingDamageCheckConfig = ChunkingDamageCheckConfig()
     contradictions: ContradictionsCheckConfig = ContradictionsCheckConfig()
+    # Third-party checks to run, keyed by their registered name.
+    plugins: dict[str, PluginCheckConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _plugins_are_not_builtins(self) -> "ChecksConfig":
+        builtins = set(type(self).model_fields) - {"plugins"}
+        clash = sorted(builtins & set(self.plugins))
+        if clash:
+            raise ValueError(f"configure built-in checks directly under `checks`, not under plugins: {clash}")
+        return self
 
 
 class HealthWeights(_StrictModel):

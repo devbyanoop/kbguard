@@ -68,6 +68,18 @@ In *your own* package's `pyproject.toml` — no changes to kbguard's own source:
 banned_phrases = "kbguard_banned_phrases.check:BannedPhrasesCheck"
 ```
 
+Then, with your package installed, turn it on in `kbguard.yaml`:
+
+```yaml
+checks:
+  plugins:
+    banned_phrases:
+      phrases: ["lorem ipsum"]
+      severity: warn
+```
+
+`kbguard scan` runs it after the built-in checks. `ctx.config` has `enabled` (default `true`), `severity` (default `warn`) and whatever other keys you list. kbguard doesn't validate your keys, so read optional ones with `getattr(ctx.config, "phrases", [])`. Plugin findings appear in the report and in `diff`, but don't change the health score.
+
 `kbguard.registry.load_check("banned_phrases")` discovers it at runtime via `importlib.metadata` entry points — the exact same mechanism [custom adapters](../adapters/custom-adapter.md) use, and the one kbguard's own four built-in checks (`duplicates`, `stale_versions`, `chunking_damage`, `contradictions`) are registered through too; nothing about being "built-in" gets special treatment.
 
 ## Needing the judge or a live adapter
