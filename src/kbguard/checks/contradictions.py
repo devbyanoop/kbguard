@@ -13,6 +13,7 @@ from kbguard.checks.base import CheckContext, JudgeLike
 from kbguard.config import ContradictionsCheckConfig, FactType
 from kbguard.ingest.snapshot import SnapshotReader
 from kbguard.judge.client import JudgeBudgetExceeded
+from kbguard.judge.parallel import map_in_order
 from kbguard.models import Chunk, Finding, Severity, compute_fingerprint
 
 # Chunks are clustered by cosine similarity before fact extraction — a
@@ -97,7 +98,10 @@ class ContradictionsCheck:
         vectors_by_id = dict(snapshot.vectors())
         clusters = _cluster_by_embedding(chunks, vectors_by_id)
 
-        reported: set[str] = set()
+        # Two chunks can disagree on the same subject through several value
+        # pairs; that's one finding (one fingerprint), so pairs are grouped
+        # by fingerprint and judged only until one is confirmed.
+        groups: dict[str, list[tuple[_Fact, _Fact]]] = defaultdict(list)
         for cluster in clusters:
             if len(cluster) < 2:
                 continue
@@ -106,19 +110,23 @@ class ContradictionsCheck:
                 facts.extend(_extract_facts(chunks[chunk_id], config.types, nlp))
 
             for fact_a, fact_b in _candidate_pairs(facts):
-                # Two chunks can disagree on the same subject through
-                # several value pairs; that's one finding (one fingerprint),
-                # so once confirmed, don't judge the rest.
-                fingerprint = _fingerprint(fact_a, fact_b)
-                if fingerprint in reported:
-                    continue
+                groups[_fingerprint(fact_a, fact_b)].append((fact_a, fact_b))
+
+        judge = ctx.judge
+
+        def first_confirmed(pairs: list[tuple[_Fact, _Fact]]) -> Finding | None:
+            for fact_a, fact_b in pairs:
                 try:
-                    finding = _confirm(fact_a, fact_b, chunks, ctx.judge, config.severity)
+                    finding = _confirm(fact_a, fact_b, chunks, judge, config.severity)
                 except JudgeBudgetExceeded:
                     continue  # the caller reports the skip; later pairs may be cached
                 if finding is not None:
-                    reported.add(fingerprint)
-                    yield finding
+                    return finding
+            return None
+
+        for finding in map_in_order(first_confirmed, list(groups.values()), ctx.concurrency):
+            if finding is not None:
+                yield finding
 
 
 def _cosine(a: npt.NDArray[np.float64], b: npt.NDArray[np.float64]) -> float:

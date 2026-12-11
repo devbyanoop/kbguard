@@ -10,6 +10,8 @@ import pandas as pd
 from kbguard.checks.base import JudgeLike
 from kbguard.ingest.snapshot import SnapshotReader
 from kbguard.judge.client import JudgeBudgetExceeded
+from kbguard.judge.parallel import map_in_order
+from kbguard.models import Chunk
 
 # Reproducible sampling across repeated generate() calls on the same
 # snapshot. Not security-sensitive.
@@ -42,7 +44,7 @@ def load_golden(path: Path) -> list[GoldenRow]:
     return rows
 
 
-def generate(snapshot: SnapshotReader, n: int, judge: JudgeLike) -> pd.DataFrame:
+def generate(snapshot: SnapshotReader, n: int, judge: JudgeLike, concurrency: int = 1) -> pd.DataFrame:
     """Samples up to n chunks and asks the judge to write one plausible,
     specific question per chunk. Returns a review DataFrame rather than a
     written file, keeping this pure and testable. `approved` is always
@@ -51,17 +53,19 @@ def generate(snapshot: SnapshotReader, n: int, judge: JudgeLike) -> pd.DataFrame
     chunks = list(snapshot.chunks())
     sample = random.Random(_SAMPLE_SEED).sample(chunks, k=min(n, len(chunks)))
 
-    rows: list[dict[str, Any]] = []
-    for chunk in sample:
+    def ask(chunk: Chunk) -> dict[str, Any]:
         prompt = (
             "Write one specific, answerable question whose answer is directly stated in this text. "
             "Don't ask something answerable without it.\n\n"
             f"Text: {chunk.text!r}"
         )
         try:
-            response = judge.ask_json(prompt, _SCHEMA_HINT)
+            return judge.ask_json(prompt, _SCHEMA_HINT)
         except JudgeBudgetExceeded:
-            continue
+            return {}
+
+    rows: list[dict[str, Any]] = []
+    for chunk, response in zip(sample, map_in_order(ask, sample, concurrency), strict=True):
         question = response.get("question")
         if not question:
             continue  # a judge that returns no usable question for this chunk is simply skipped

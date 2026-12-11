@@ -37,6 +37,7 @@ class CheckContext:
     adapter: VectorStoreAdapter | None = None
     collection: str | None = None
     judge: JudgeLike | None = None
+    concurrency: int = 1  # judge calls a check may have in flight at once
 
 
 class Check(Protocol):

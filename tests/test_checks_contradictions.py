@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -286,3 +287,47 @@ def test_later_pair_is_still_judged_when_the_first_is_not_a_conflict(tmp_path: P
 
     assert len(judge.calls) == 2
     assert len(findings) == 1
+
+
+def test_judge_calls_run_in_parallel_when_concurrency_allows(tmp_path: Path) -> None:
+    class _BarrierJudge(_FakeJudge):
+        # Every call waits for the other two, so this only finishes if all
+        # three are in flight at once.
+        barrier = threading.Barrier(3, timeout=10)
+
+        def ask_json(self, prompt: str, schema_hint: str) -> dict[str, Any]:
+            self.barrier.wait()
+            return super().ask_json(prompt, schema_hint)
+
+    third = _chunk(
+        "warranty-c",
+        "All electronics include a 3-year warranty.",
+        [0.95, 0.312],
+        source="store-page",
+    )
+    reader = _snapshot(tmp_path, [_WARRANTY_A, _WARRANTY_B, third])
+    judge = _BarrierJudge(conflict=True)
+
+    ctx = CheckContext(config=_CONFIG, judge=judge, concurrency=3)
+    findings = list(ContradictionsCheck().run(reader, ctx))
+
+    assert len(findings) == 3
+
+
+def test_parallel_findings_come_out_in_the_same_order_as_serial(tmp_path: Path) -> None:
+    third = _chunk(
+        "warranty-c",
+        "All electronics include a 3-year warranty.",
+        [0.95, 0.312],
+        source="store-page",
+    )
+    reader = _snapshot(tmp_path, [_WARRANTY_A, _WARRANTY_B, third])
+
+    serial = list(ContradictionsCheck().run(reader, CheckContext(config=_CONFIG, judge=_FakeJudge())))
+    parallel = list(
+        ContradictionsCheck().run(
+            reader, CheckContext(config=_CONFIG, judge=_FakeJudge(), concurrency=4)
+        )
+    )
+
+    assert [f.fingerprint for f in parallel] == [f.fingerprint for f in serial]

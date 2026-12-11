@@ -115,6 +115,7 @@ Weights for the [health score](../guide/health-score.md) formula. Don't need to 
 | `api_key_env` | string \| null | the provider's usual variable | Name of the environment variable holding the key. |
 | `base_url` | string \| null | `null` | For a proxy, gateway or self-hosted endpoint. |
 | `max_calls` | int \| null | `null` | Most new LLM calls one `scan` or `golden generate` may make. See [Controlling cost](evals/judge-and-calibration.md#controlling-cost). |
+| `concurrency` | int | `4` | LLM calls in flight at once. Lower it if your provider rate-limits you; use `1` for a local Ollama model on modest hardware. |
 | `calibration_set` | path \| null | `null` | |
 | `min_agreement` | float | `0.8` | |
 

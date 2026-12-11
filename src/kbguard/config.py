@@ -107,6 +107,7 @@ class JudgeConfig(_StrictModel):
     base_url: str | None = None  # proxy, gateway or self-hosted endpoint
     # Most new (uncached) judge calls one run may make; None = no limit.
     max_calls: int | None = Field(default=None, ge=0)
+    concurrency: int = Field(default=4, ge=1)  # judge calls in flight at once
     calibration_set: Path | None = None
     min_agreement: float = 0.8
 

@@ -195,7 +195,13 @@ def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str
         if not check_config.enabled:
             continue
         check = load_check(name)()
-        ctx = CheckContext(config=check_config, adapter=adapter, collection=collection, judge=judge)
+        ctx = CheckContext(
+            config=check_config,
+            adapter=adapter,
+            collection=collection,
+            judge=judge,
+            concurrency=cfg.judge.concurrency if cfg.judge is not None else 1,
+        )
         findings.extend(check.run(reader, ctx))
 
     if findings:
@@ -400,7 +406,7 @@ def golden_generate(
         reader = SnapshotReader(snapshot_path)
         judge = _build_judge(cfg.judge)
 
-        df = generate_golden(reader, n, judge)
+        df = generate_golden(reader, n, judge, cfg.judge.concurrency)
         _warn_if_limited(judge, "chunk")
         out.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out, index=False)
