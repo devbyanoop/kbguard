@@ -11,6 +11,7 @@ from kbguard.evals.metrics.deepeval_plugin import (
     DeepevalFaithfulness,
     _build_litellm_deepeval_model,
 )
+from kbguard.judge.providers import ResolvedModel
 
 
 class _FakeJudge:
@@ -68,7 +69,7 @@ def _install_fake_litellm(monkeypatch: pytest.MonkeyPatch, response_content: str
 
 def test_litellm_model_generate_calls_litellm_with_the_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _install_fake_litellm(monkeypatch, "the generated text")
-    model = _build_litellm_deepeval_model("ollama/llama3")
+    model = _build_litellm_deepeval_model(ResolvedModel("ollama/llama3"))
 
     result = model.generate("a prompt")
 
@@ -80,7 +81,7 @@ def test_litellm_model_generate_calls_litellm_with_the_prompt(monkeypatch: pytes
 @pytest.mark.asyncio
 async def test_litellm_model_a_generate_calls_litellm_async(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _install_fake_litellm(monkeypatch, "async generated text")
-    model = _build_litellm_deepeval_model("gpt-4o-mini")
+    model = _build_litellm_deepeval_model(ResolvedModel("gpt-4o-mini"))
 
     result = await model.a_generate("a prompt")
 
@@ -90,7 +91,7 @@ async def test_litellm_model_a_generate_calls_litellm_async(monkeypatch: pytest.
 
 def test_litellm_model_get_model_name_returns_the_configured_model(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_fake_litellm(monkeypatch, "x")
-    model = _build_litellm_deepeval_model("claude-3-5-sonnet")
+    model = _build_litellm_deepeval_model(ResolvedModel("claude-3-5-sonnet"))
 
     assert model.get_model_name() == "claude-3-5-sonnet"
 
@@ -107,7 +108,7 @@ def test_model_is_a_real_deepeval_base_llm_instance_not_just_duck_typed() -> Non
     """
     from deepeval.models.base_model import DeepEvalBaseLLM
 
-    model = _build_litellm_deepeval_model("gpt-4o-mini")
+    model = _build_litellm_deepeval_model(ResolvedModel("gpt-4o-mini"))
 
     assert isinstance(model, DeepEvalBaseLLM)
 
@@ -121,7 +122,7 @@ def test_faithfulness_metric_construction_accepts_the_real_wrapper() -> None:
     """
     from deepeval.metrics import FaithfulnessMetric
 
-    metric = FaithfulnessMetric(model=_build_litellm_deepeval_model("gpt-4o-mini"), async_mode=False)
+    metric = FaithfulnessMetric(model=_build_litellm_deepeval_model(ResolvedModel("gpt-4o-mini")), async_mode=False)
 
     assert metric is not None
 

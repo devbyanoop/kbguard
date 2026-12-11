@@ -43,6 +43,8 @@ Two chunks from the same source (e.g. two versions of one document) are excluded
 
 Each candidate goes to `JudgeClient.ask_json()` with both chunks' full text and the two conflicting values, asking `{"conflict": bool, "explanation": str}`. Only `conflict: true` produces a `Finding`, at the configured severity (`error` by default).
 
+Two chunks produce at most one finding per `(fact_type, subject)`. Once one pair of values is confirmed as a conflict, the remaining pairs between those two chunks aren't sent to the judge.
+
 ## Configuration
 
 ```yaml

@@ -2,6 +2,21 @@
 
 All notable changes to kbguard are recorded here, following [Keep a Changelog](https://keepachangelog.com/) conventions.
 
+## [Unreleased]
+
+### Added
+- `judge.provider` (`openai`, `anthropic`, `groq`, `ollama`), each with a default model, plus `judge.api_key_env` and `judge.base_url`. Existing `judge.model` strings work unchanged.
+- `--provider` and `--model` flags on `scan`, `golden generate`, `calibrate` and `eval`.
+- `kbguard doctor`, which checks the config, the store connection and the judge.
+- The CLI loads `.env` from the current directory. `python-dotenv` is now a core dependency.
+- Judge and metric calls retry rate limits and timeouts, and the judge accepts JSON wrapped in a code fence or surrounding text.
+
+### Fixed
+- Using a newer Claude model or a GPT-5 model as the judge failed with `UnsupportedParamsError`, because those models reject `temperature=0`. The judge and the ragas metrics now drop parameters the chosen model doesn't accept.
+- `stale_versions` flagged the chunks of a single, current document as superseded by each other. Chunks with the same date, or the same source and version, are now treated as one document version.
+- `contradictions` crashed the scan with `SnapshotError: duplicate finding fingerprint` when two chunks disagreed on the same subject through more than one pair of values. These are now one finding. Fingerprints are unchanged, so existing suppressions still apply.
+- A collection name that was a suffix of another (`docs` and `api_docs`) could pick up the other collection's snapshots in `eval`, `diff`, `golden generate` and the report's trend tab.
+
 ## [0.1.1] - 2026-11-04
 
 A packaging-only patch release. No CLI/API behavior changes for an already-working install — but `0.1.0`'s dependency floors had two real gaps that only surfaced once `kbguard.yml`'s CI actually exercised a fresh combined install of every extra together (it never had, until this release: every earlier push died before `pytest` even ran — see `[0.1.0]`'s own final entry below). Both gaps are live on PyPI right now for anyone installing `0.1.0` with the affected extras, which is why this is a real release and not just a CI cleanup.

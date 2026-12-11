@@ -108,11 +108,16 @@ Weights for the [health score](../guide/health-score.md) formula. Don't need to 
 
 ### `judge` (optional)
 
-| Field | Type | Default |
-| --- | --- | --- |
-| `model` | string | — (required if `judge` is given at all) |
-| `calibration_set` | path \| null | `null` |
-| `min_agreement` | float | `0.8` |
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `provider` | `openai` \| `anthropic` \| `groq` \| `ollama` \| null | `null` | Give `provider`, `model`, or both. |
+| `model` | string \| null | the provider's default | Without `provider`, a full [litellm model string](https://docs.litellm.ai/docs/providers). |
+| `api_key_env` | string \| null | the provider's usual variable | Name of the environment variable holding the key. |
+| `base_url` | string \| null | `null` | For a proxy, gateway or self-hosted endpoint. |
+| `calibration_set` | path \| null | `null` | |
+| `min_agreement` | float | `0.8` | |
+
+See [Choosing a provider](evals/judge-and-calibration.md#choosing-a-provider).
 
 ### `evals` (optional)
 
@@ -150,5 +155,7 @@ Secrets are never written into `kbguard.yaml` directly. A field like `api_key_en
 store:
   settings: {api_key_env: QDRANT_API_KEY}
 ```
+
+The CLI also loads a `.env` file from the directory you run it in; variables already set in your environment take priority.
 
 The actual value is read from the environment only at the point a connection is actually attempted — not while the config file is being loaded and validated. This means a command that doesn't need that credential (e.g. `kbguard report` on an existing snapshot) never fails over a secret it was never going to use.

@@ -9,6 +9,7 @@ from kbguard.evals.metrics.ragas_plugin import (
     RagasFaithfulness,
     _build_ragas_llm,
 )
+from kbguard.judge.providers import ResolvedModel
 
 
 class _FakeJudge:
@@ -34,7 +35,7 @@ def test_build_ragas_llm_constructs_without_a_real_network_call() -> None:
     # call -- confirmed by hand before trusting it. This exercises this
     # project's own import paths and argument names, not ragas's internal
     # scoring correctness.
-    llm = _build_ragas_llm("gpt-4o-mini")
+    llm = _build_ragas_llm(ResolvedModel("gpt-4o-mini"))
     assert llm is not None
 
 
@@ -124,3 +125,14 @@ def test_each_metric_has_a_distinct_name() -> None:
         RagasContextRecall(ragas_metric=_FakeRagasMetric(1.0)).name,
     }
     assert names == {"faithfulness", "answer_relevancy", "context_precision", "context_recall"}
+
+
+def test_ragas_llm_lets_litellm_drop_params_the_model_rejects() -> None:
+    """ragas always sends temperature/top_p, which newer Claude and GPT-5
+    models reject unless litellm is told to drop them."""
+    pytest.importorskip("ragas")
+    from kbguard.evals.metrics.ragas_plugin import _build_ragas_llm
+
+    llm = _build_ragas_llm(ResolvedModel("anthropic/claude-sonnet-5-5"))
+
+    assert llm.model_args["drop_params"] is True

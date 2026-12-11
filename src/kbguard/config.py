@@ -95,10 +95,24 @@ class HealthWeights(_StrictModel):
     contradictions: float = 0.35
 
 
+JudgeProvider = Literal["openai", "anthropic", "groq", "ollama"]
+
+
 class JudgeConfig(_StrictModel):
-    model: str
+    # Either `provider` (model optional, each has a default) or a full
+    # litellm model string in `model`, e.g. "xai/grok-4.5".
+    provider: JudgeProvider | None = None
+    model: str | None = None
+    api_key_env: str | None = None  # defaults to the provider's usual variable
+    base_url: str | None = None  # proxy, gateway or self-hosted endpoint
     calibration_set: Path | None = None
     min_agreement: float = 0.8
+
+    @model_validator(mode="after")
+    def _check_provider_or_model(self) -> "JudgeConfig":
+        if self.provider is None and not self.model:
+            raise ValueError("judge needs `provider` or `model`")
+        return self
 
 
 class EvalsConfig(_StrictModel):

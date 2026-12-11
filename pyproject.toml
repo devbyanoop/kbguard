@@ -47,6 +47,8 @@ dependencies = [
     # deps (unlike faiss/sentence-transformers), so a core dependency,
     # not a lazy import behind an extra.
     "httpx>=0.27",
+    # cli.py loads API keys from ./.env.
+    "python-dotenv>=1.0",
 ]
 
 [project.urls]
@@ -102,7 +104,6 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.5",
     "mypy>=1.10",
-    "python-dotenv>=1.0",
     "types-PyYAML>=6.0",
     "pandas-stubs>=2.0",
     "pyarrow-stubs>=17.0",

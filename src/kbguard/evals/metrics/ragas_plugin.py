@@ -2,6 +2,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from kbguard.checks.base import JudgeLike
+from kbguard.judge.providers import ResolvedModel, resolved_model_of
 from kbguard.models import EvalResult
 
 # Not independently measured against real faithful/unfaithful pairs — no
@@ -10,7 +11,7 @@ from kbguard.models import EvalResult
 _DEFAULT_PASS_THRESHOLD = 0.5
 
 
-def _build_ragas_llm(model: str) -> Any:
+def _build_ragas_llm(llm: ResolvedModel) -> Any:
     """Wires kbguard's pinned model string into ragas's LLM abstraction.
 
     This file owns adapting ragas's call shape to kbguard's, not
@@ -24,7 +25,8 @@ def _build_ragas_llm(model: str) -> Any:
     from ragas.llms import llm_factory
 
     client = instructor.from_litellm(litellm.acompletion)
-    return llm_factory(model=model, provider="litellm", client=client, adapter="litellm")
+    # Extra kwargs are forwarded to every litellm call ragas makes.
+    return llm_factory(provider="litellm", client=client, adapter="litellm", **llm.call_kwargs())
 
 
 def _cause(passed: bool) -> Literal["generation", "none"]:
@@ -53,7 +55,7 @@ class RagasFaithfulness:
         if self._built_for_model != judge.model:
             from ragas.metrics.collections import Faithfulness
 
-            self._ragas_metric = Faithfulness(llm=_build_ragas_llm(judge.model))
+            self._ragas_metric = Faithfulness(llm=_build_ragas_llm(resolved_model_of(judge)))
             self._built_for_model = judge.model
         return self._ragas_metric
 
@@ -104,7 +106,7 @@ class RagasAnswerRelevancy:
         if self._built_for_model != judge.model:
             from ragas.metrics.collections import AnswerRelevancy
 
-            llm = _build_ragas_llm(judge.model)
+            llm = _build_ragas_llm(resolved_model_of(judge))
             embeddings = _CallableRagasEmbedding(self._embedder)
             self._ragas_metric = AnswerRelevancy(llm=llm, embeddings=embeddings)  # type: ignore[arg-type]
             self._built_for_model = judge.model
@@ -130,7 +132,7 @@ class RagasContextPrecision:
         if self._built_for_model != judge.model:
             from ragas.metrics.collections import ContextPrecisionWithoutReference
 
-            self._ragas_metric = ContextPrecisionWithoutReference(llm=_build_ragas_llm(judge.model))
+            self._ragas_metric = ContextPrecisionWithoutReference(llm=_build_ragas_llm(resolved_model_of(judge)))
             self._built_for_model = judge.model
         return self._ragas_metric
 
@@ -154,7 +156,7 @@ class RagasContextRecall:
         if self._built_for_model != judge.model:
             from ragas.metrics.collections import ContextRecall
 
-            self._ragas_metric = ContextRecall(llm=_build_ragas_llm(judge.model))
+            self._ragas_metric = ContextRecall(llm=_build_ragas_llm(resolved_model_of(judge)))
             self._built_for_model = judge.model
         return self._ragas_metric
 

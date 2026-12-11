@@ -205,3 +205,63 @@ def test_against_real_example_corpus(tmp_path: Path) -> None:
     assert len(findings) == 1
     assert sorted(findings[0].chunk_ids) == ["return-window-v1", "return-window-v2"]
     assert findings[0].severity == "error"  # v2 genuinely shows up in v1's own top-k neighbors
+
+
+def test_chunks_of_one_document_with_the_same_date_are_not_stale(tmp_path: Path) -> None:
+    day = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    chunks = [_chunk(f"p{i}", source="handbook.md", updated_at=day) for i in range(3)]
+    reader = _snapshot(tmp_path, chunks)
+
+    findings = list(StaleVersionsCheck().run(reader, CheckContext(config=_CONFIG)))
+
+    assert findings == []
+
+
+def test_same_source_and_version_is_not_stale_even_if_dates_differ(tmp_path: Path) -> None:
+    # Per-chunk ingestion timestamps within a single document version.
+    chunks = [
+        _chunk(
+            f"p{i}",
+            source="handbook.md",
+            version="v3",
+            updated_at=datetime(2026, 1, 1, 0, 0, i, tzinfo=timezone.utc),
+        )
+        for i in range(3)
+    ]
+    reader = _snapshot(tmp_path, chunks)
+
+    findings = list(StaleVersionsCheck().run(reader, CheckContext(config=_CONFIG)))
+
+    assert findings == []
+
+
+def test_multi_chunk_versions_flag_only_the_older_versions_chunks(tmp_path: Path) -> None:
+    old_day = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    new_day = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    chunks = [
+        _chunk("old-1", title="Return Policy", version="v1", updated_at=old_day),
+        _chunk("old-2", title="Return Policy", version="v1", updated_at=old_day),
+        _chunk("new-1", title="Return Policy", version="v2", updated_at=new_day),
+        _chunk("new-2", title="Return Policy", version="v2", updated_at=new_day),
+    ]
+    reader = _snapshot(tmp_path, chunks)
+
+    findings = list(StaleVersionsCheck().run(reader, CheckContext(config=_CONFIG)))
+
+    assert sorted(f.evidence["older_id"] for f in findings) == ["old-1", "old-2"]
+    assert all(f.evidence["newest_id"].startswith("new-") for f in findings)
+
+
+def test_escalates_when_probe_surfaces_any_chunk_of_the_current_version(tmp_path: Path) -> None:
+    old = _chunk("old", title="Return Policy", updated_at=datetime(2024, 1, 1, tzinfo=timezone.utc))
+    new_day = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    new_1 = _chunk("new-1", title="Return Policy", updated_at=new_day)
+    new_2 = _chunk("new-2", title="Return Policy", updated_at=new_day)
+    reader = _snapshot(tmp_path, [old, new_1, new_2])
+
+    adapter = _FakeSearchAdapter(results=[old, new_1])
+    ctx = CheckContext(config=_CONFIG, adapter=adapter, collection="demo")
+
+    findings = list(StaleVersionsCheck().run(reader, ctx))
+
+    assert [f.severity for f in findings] == ["error"]

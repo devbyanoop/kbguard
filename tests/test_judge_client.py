@@ -176,3 +176,17 @@ def test_missing_litellm_raises_clear_error(tmp_path: Path, monkeypatch: pytest.
 
     with pytest.raises(JudgeError, match="litellm"):
         client.ask_json("prompt", schema_hint="hint")
+
+
+def test_ask_json_lets_litellm_drop_params_the_model_rejects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Newer Claude and GPT-5 models reject temperature=0.0 outright;
+    without drop_params every judge call to them fails."""
+    calls = _install_fake_litellm(monkeypatch, ['{"verdict": "a"}'])
+    client = JudgeClient(model="anthropic/claude-sonnet-5-5", cache=_cache(tmp_path))
+
+    client.ask_json("prompt", schema_hint="hint")
+
+    assert calls[0]["drop_params"] is True
+    assert calls[0]["temperature"] == 0.0  # still requested where supported

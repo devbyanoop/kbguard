@@ -36,8 +36,14 @@ class StaleVersionsCheck:
 
             ordered = sorted(sort_keys, key=sort_keys.__getitem__)
             newest_id = ordered[-1]
-            for older_id in ordered[:-1]:
-                yield _build_finding(snapshot, chunks, older_id, newest_id, ctx, config.severity)
+            # One document is usually many chunks, so every chunk of the
+            # newest version is current, not just the one that sorted last.
+            current_ids = {
+                cid for cid in ordered if _is_same_version(chunks[cid], chunks[newest_id], sort_keys[cid], sort_keys[newest_id])
+            }
+            for older_id in ordered:
+                if older_id not in current_ids:
+                    yield _build_finding(snapshot, chunks, older_id, newest_id, current_ids, ctx, config.severity)
 
 
 def _document_families(chunks: dict[str, Chunk]) -> list[list[str]]:
@@ -69,11 +75,22 @@ def _sort_key(chunk: Chunk) -> tuple[int, Any] | None:
     return None
 
 
+def _is_same_version(
+    chunk: Chunk, newest: Chunk, sort_key: tuple[int, Any], newest_sort_key: tuple[int, Any]
+) -> bool:
+    if sort_key == newest_sort_key:
+        return True
+    # Same file and same explicit version, but timestamps that differ per
+    # chunk (e.g. stamped at ingestion time).
+    return chunk.version is not None and chunk.version == newest.version and chunk.source == newest.source
+
+
 def _build_finding(
     snapshot: SnapshotReader,
     chunks: dict[str, Chunk],
     older_id: str,
     newest_id: str,
+    current_ids: set[str],
     ctx: CheckContext,
     base_severity: Severity,
 ) -> Finding:
@@ -87,7 +104,7 @@ def _build_finding(
         query_vector = snapshot.vector(older_id)
         results = ctx.adapter.search(ctx.collection, query_vector, k=_SELF_RETRIEVAL_TOP_K)
         result_ids = {result_chunk.id for result_chunk, _score in results}
-        if older_id in result_ids and newest_id in result_ids:
+        if older_id in result_ids and current_ids & result_ids:
             severity = "error"
 
     return Finding(

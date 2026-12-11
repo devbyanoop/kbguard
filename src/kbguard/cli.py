@@ -3,13 +3,14 @@ from pathlib import Path
 from typing import Any
 
 import typer
+from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from kbguard.adapters.base import AdapterConnectionError, VectorStoreAdapter
 from kbguard.checks.base import CheckContext
 from kbguard.checks.contradictions import ContradictionsCheckError
 from kbguard.checks.duplicates import DuplicatesCheckError
-from kbguard.config import ConfigError, KBGuardConfig
+from kbguard.config import ConfigError, JudgeConfig, KBGuardConfig
 from kbguard.evals.golden import freeze as freeze_golden
 from kbguard.evals.golden import generate as generate_golden
 from kbguard.evals.golden import load_golden
@@ -22,6 +23,7 @@ from kbguard.ingest.snapshot import SnapshotError, SnapshotReader, SnapshotWrite
 from kbguard.judge.cache import JudgeCache
 from kbguard.judge.calibrate import calibrate as run_calibration
 from kbguard.judge.client import JudgeClient, JudgeError
+from kbguard.judge.providers import override_judge, resolve_model
 from kbguard.models import EvalResult, Finding, Snapshot
 from kbguard.registry import RegistryError, load_adapter, load_check
 from kbguard.report.html import render_html
@@ -36,6 +38,11 @@ app.add_typer(golden_app, name="golden")
 _DEFAULT_CONFIG_PATH = Path("kbguard.yaml")
 _DEFAULT_IGNORE_PATH = Path("kbguard.ignore.yaml")
 _CALIBRATION_PATH = Path(".kbguard") / "calibration.json"
+
+_PROVIDER_OPTION = typer.Option(
+    None, "--provider", help="Override judge.provider: openai, anthropic, groq or ollama"
+)
+_MODEL_OPTION = typer.Option(None, "--model", help="Override judge.model")
 
 # name -> (module path, class name), lazily imported — `kbguard scan` never
 # pays for ragas/deepeval's heavy dependency trees just by this file existing.
@@ -59,9 +66,8 @@ _BUILTIN_CHECK_NAMES = ["duplicates", "stale_versions", "chunking_damage", "cont
 @app.callback()
 def main() -> None:
     """kbguard: knowledge-base QA and evals for RAG systems."""
-    # Deliberately empty. A registered callback forces Typer's subcommand
-    # ("group") mode even with only one command, so `scan` behaves as a
-    # subcommand from the start rather than needing a restructure later.
+    # API keys can live in ./.env; variables already set in the environment win.
+    load_dotenv(Path.cwd() / ".env")
 
 # Every exception type a user mistake (bad config, unknown adapter, missing
 # credentials, ...) can legitimately raise — caught once here for one clean
@@ -81,6 +87,23 @@ _USER_FACING_ERRORS = (
 )
 
 
+def _load_config(path: Path, provider: str | None, model: str | None) -> KBGuardConfig:
+    cfg = KBGuardConfig.from_yaml(path)
+    if provider is not None or model is not None:
+        cfg.judge = override_judge(cfg.judge, provider, model)
+    return cfg
+
+
+def _build_judge(config: JudgeConfig, cache_path: Path) -> JudgeClient:
+    llm = resolve_model(config)
+    overrides = {"api_key_env": llm.api_key_env, "base_url": llm.base_url}
+    return JudgeClient(
+        model=llm.model,
+        cache=JudgeCache(cache_path),
+        **{key: value for key, value in overrides.items() if value is not None},
+    )
+
+
 def _resolve_snapshot_path(collection: str, snapshot_id: str | None) -> Path:
     if snapshot_id is not None:
         path = Path(".kbguard") / "snapshots" / snapshot_id
@@ -88,26 +111,39 @@ def _resolve_snapshot_path(collection: str, snapshot_id: str | None) -> Path:
             raise FileNotFoundError(f"no snapshot directory at {path}")
         return path
 
-    # Omitting --snapshot uses the most recent one. Ids are ISO-timestamp
-    # prefixed, so lexical sort is chronological sort — no parsing needed.
-    snapshots_dir = Path(".kbguard") / "snapshots"
-    candidates = sorted(
-        p for p in snapshots_dir.glob(f"*_{collection}") if p.is_dir()
-    ) if snapshots_dir.is_dir() else []
+    # Omitting --snapshot uses the most recent one.
+    candidates = _snapshot_paths(collection)
     if not candidates:
+        snapshots_dir = Path(".kbguard") / "snapshots"
         raise FileNotFoundError(f"no snapshot found for collection {collection!r} under {snapshots_dir}")
     return candidates[-1]
+
+
+def _snapshot_paths(collection: str) -> list[Path]:
+    """Every snapshot of exactly this collection, oldest first. Matched on
+    the manifest, not the directory name — a name pattern for "docs" also
+    matches "api_docs". Ids are ISO-timestamp prefixed, so lexical sort is
+    chronological sort."""
+    snapshots_dir = Path(".kbguard") / "snapshots"
+    if not snapshots_dir.is_dir():
+        return []
+    paths = []
+    for path in sorted(snapshots_dir.iterdir()):
+        try:
+            manifest = SnapshotReader(path).manifest()
+        except (OSError, ValueError):
+            continue  # not a snapshot directory, or an unfinished one
+        if manifest.get("collection") == collection:
+            paths.append(path)
+    return paths
 
 
 def _collect_history(collection: str) -> list[ScanResults]:
     """Every past scan of this collection with a results.json, oldest
     first — feeds the report's trend tab. An unreadable results.json
     (e.g. a pre-health-scoring snapshot) is skipped, not an error."""
-    snapshots_dir = Path(".kbguard") / "snapshots"
-    if not snapshots_dir.is_dir():
-        return []
     history = []
-    for path in sorted(snapshots_dir.glob(f"*_{collection}")):
+    for path in _snapshot_paths(collection):
         results_path = path / "results.json"
         if results_path.is_file():
             try:
@@ -137,7 +173,7 @@ def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str
 
     judge = None
     if cfg.judge is not None:
-        judge = JudgeClient(model=cfg.judge.model, cache=JudgeCache(snapshot_path / "judge_cache.sqlite"))
+        judge = _build_judge(cfg.judge, snapshot_path / "judge_cache.sqlite")
 
     findings: list[Finding] = []
     for name in _BUILTIN_CHECK_NAMES:
@@ -166,11 +202,13 @@ def _write_report(cfg: KBGuardConfig, snapshot: Snapshot, snapshot_path: Path) -
 def scan(
     collection: str = typer.Option(..., "--collection", help="Name of the collection to scan"),
     config: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--config", help="Path to kbguard.yaml"),
+    provider: str | None = _PROVIDER_OPTION,
+    model: str | None = _MODEL_OPTION,
 ) -> None:
     """Pull a collection through its configured adapter, run every enabled
     check, and write a snapshot plus results.json/report.html."""
     try:
-        cfg = KBGuardConfig.from_yaml(config)
+        cfg = _load_config(config, provider, model)
 
         adapter = load_adapter(cfg.store.adapter)()
         connect_settings = dict(cfg.store.settings)
@@ -238,6 +276,60 @@ def report(
     typer.echo(f"Regenerated report for snapshot {snapshot_id!r} -> {snapshot_path / 'report.html'}")
 
 
+@app.command()
+def doctor(
+    config: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--config", help="Path to kbguard.yaml"),
+    provider: str | None = _PROVIDER_OPTION,
+    model: str | None = _MODEL_OPTION,
+) -> None:
+    """Checks the setup before a real run: the config parses, the vector
+    store is reachable, and the judge answers (one small LLM call)."""
+    try:
+        cfg = _load_config(config, provider, model)
+    except _USER_FACING_ERRORS as exc:
+        typer.echo(f"[fail] config: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"[ok]   config: {config}")
+
+    store_ok = _check_store(cfg)
+    judge_ok = _check_judge(cfg)
+    if not (store_ok and judge_ok):
+        raise typer.Exit(code=1)
+
+
+def _check_store(cfg: KBGuardConfig) -> bool:
+    name, collection = cfg.store.adapter, cfg.store.collection
+    try:
+        adapter = load_adapter(name)()
+        connect_settings = dict(cfg.store.settings)
+        if cfg.store.text_field is not None:
+            connect_settings["text_field"] = cfg.store.text_field
+        adapter.connect(**connect_settings)
+        count = adapter.count(collection)
+    except Exception as exc:  # noqa: BLE001 -- a diagnostic reports every failure, never crashes on one
+        typer.echo(f"[fail] store: {name}, collection {collection!r}: {exc}")
+        return False
+    typer.echo(f"[ok]   store: {name}, collection {collection!r} has {count} chunks")
+    return True
+
+
+def _check_judge(cfg: KBGuardConfig) -> bool:
+    if cfg.judge is None:
+        typer.echo("[skip] judge: not configured (only needed for contradictions and answer metrics)")
+        return True
+    llm = resolve_model(cfg.judge)
+    try:
+        _build_judge(cfg.judge, Path(".kbguard") / "doctor_cache.sqlite").ping()  # ping never uses the cache
+    except (JudgeError, ConfigError) as exc:
+        typer.echo(f"[fail] judge: {exc}")
+        key_env = llm.expected_key_env()
+        if key_env is not None:
+            typer.echo(f"       check that {key_env} is set (in your shell or in ./.env) and is valid")
+        return False
+    typer.echo(f"[ok]   judge: {llm.model} responded")
+    return True
+
+
 @golden_app.command("generate")
 def golden_generate(
     collection: str = typer.Option(..., "--collection", help="Collection whose snapshot to sample chunks from"),
@@ -245,17 +337,19 @@ def golden_generate(
     out: Path = typer.Option(Path("evals/golden.csv"), "--out", help="Where to write the review CSV"),
     snapshot_id: str | None = typer.Option(None, "--snapshot", help="Defaults to the most recent snapshot"),
     config: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--config"),
+    provider: str | None = _PROVIDER_OPTION,
+    model: str | None = _MODEL_OPTION,
 ) -> None:
     """Samples chunks and asks the judge to write candidate questions for
     human review — nothing is approved automatically."""
     try:
-        cfg = KBGuardConfig.from_yaml(config)
+        cfg = _load_config(config, provider, model)
         if cfg.judge is None:
             raise ConfigError("judge: must be configured in kbguard.yaml to run `kbguard golden generate`")
 
         snapshot_path = _resolve_snapshot_path(collection, snapshot_id)
         reader = SnapshotReader(snapshot_path)
-        judge = JudgeClient(model=cfg.judge.model, cache=JudgeCache(snapshot_path / "judge_cache.sqlite"))
+        judge = _build_judge(cfg.judge, snapshot_path / "judge_cache.sqlite")
 
         df = generate_golden(reader, n, judge)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -288,16 +382,18 @@ def golden_freeze(
 def calibrate_command(
     labels: Path = typer.Option(Path("evals/calibration.jsonl"), "--labels", help="Human-labeled calibration set"),
     config: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--config"),
+    provider: str | None = _PROVIDER_OPTION,
+    model: str | None = _MODEL_OPTION,
 ) -> None:
     """Scores the calibration set with the judge, reports agreement and
     Cohen's kappa, and writes .kbguard/calibration.json — the one file
     `kbguard eval` reads to decide whether to gate on judge quality."""
     try:
-        cfg = KBGuardConfig.from_yaml(config)
+        cfg = _load_config(config, provider, model)
         if cfg.judge is None:
             raise ConfigError("judge: must be configured in kbguard.yaml to run `kbguard calibrate`")
 
-        judge = JudgeClient(model=cfg.judge.model, cache=JudgeCache(Path(".kbguard") / "calibrate_cache.sqlite"))
+        judge = _build_judge(cfg.judge, Path(".kbguard") / "calibrate_cache.sqlite")
         result = run_calibration(labels, judge, _CALIBRATION_PATH)
     except _USER_FACING_ERRORS as exc:
         typer.echo(f"Error: {exc}", err=True)
@@ -316,10 +412,11 @@ def _check_calibration_gate(cfg: KBGuardConfig) -> None:
     import json
 
     data = json.loads(_CALIBRATION_PATH.read_text())
-    if data["model"] != cfg.judge.model:
+    judge_model = resolve_model(cfg.judge).model
+    if data["model"] != judge_model:
         raise ConfigError(
             f"calibration.json was written for judge model {data['model']!r}, "
-            f"but judge.model is now {cfg.judge.model!r} -- run `kbguard calibrate` again"
+            f"but the judge model is now {judge_model!r} -- run `kbguard calibrate` again"
         )
     if data["agreement"] < cfg.judge.min_agreement:
         raise ConfigError(
@@ -333,6 +430,8 @@ def eval_command(
     collection: str = typer.Option(..., "--collection"),
     config: Path = typer.Option(_DEFAULT_CONFIG_PATH, "--config"),
     snapshot_id: str | None = typer.Option(None, "--snapshot", help="Defaults to the most recent snapshot"),
+    provider: str | None = _PROVIDER_OPTION,
+    model: str | None = _MODEL_OPTION,
 ) -> None:
     """Runs retrieval metrics (always) and configured answer-quality
     metrics (if evals.metrics/target/judge are all set) against the
@@ -340,7 +439,7 @@ def eval_command(
     report.html. One broken question's target call never aborts the
     rest — it's reported as a failed EvalResult instead."""
     try:
-        cfg = KBGuardConfig.from_yaml(config)
+        cfg = _load_config(config, provider, model)
         if cfg.evals is None:
             raise ConfigError("evals: must be configured in kbguard.yaml to run `kbguard eval`")
 
@@ -368,7 +467,7 @@ def eval_command(
                 raise ConfigError("target: must be configured to run answer-quality metrics (evals.metrics)")
             _check_calibration_gate(cfg)
 
-            judge = JudgeClient(model=cfg.judge.model, cache=JudgeCache(snapshot_path / "judge_cache.sqlite"))
+            judge = _build_judge(cfg.judge, snapshot_path / "judge_cache.sqlite")
             target = RagTarget(cfg.target)
             metrics = [_load_metric_plugin(name, embedder) for name in cfg.evals.metrics]
 

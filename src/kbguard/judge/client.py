@@ -3,6 +3,7 @@ import json
 from typing import Any
 
 from kbguard.judge.cache import JudgeCache
+from kbguard.judge.providers import ResolvedModel
 
 # One real call plus one retry on parse failure — an explicit bounded
 # loop, not a silent swallow, so a persistently malformed response raises.
@@ -25,26 +26,41 @@ class JudgeClient:
     litellm ever being imported.
     """
 
-    def __init__(self, model: str, cache: JudgeCache) -> None:
+    def __init__(
+        self,
+        model: str,
+        cache: JudgeCache,
+        *,
+        api_key_env: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
         self.model = model
+        self.llm = ResolvedModel(model=model, api_key_env=api_key_env, base_url=base_url)
         self._cache = cache
 
     def ask_json(self, prompt: str, schema_hint: str) -> dict[str, Any]:
-        cache_key = _request_hash(self.model, prompt, schema_hint)
+        cache_key = _request_hash(self.llm, prompt, schema_hint)
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached  # type: ignore[no-any-return]
 
-        last_error: json.JSONDecodeError | None = None
+        parsed = self._ask_uncached(prompt, schema_hint)
+        self._cache.set(cache_key, parsed)
+        return parsed
+
+    def ping(self) -> None:
+        """One small real call, bypassing the cache — raises JudgeError if
+        the provider, key or model doesn't work."""
+        self._ask_uncached('Reply with {"ok": true}.', '{"ok": bool}')
+
+    def _ask_uncached(self, prompt: str, schema_hint: str) -> dict[str, Any]:
+        last_error: ValueError | None = None
         for _ in range(_MAX_ATTEMPTS):
             content = self._call(prompt, schema_hint)
             try:
-                parsed = json.loads(content)
-            except json.JSONDecodeError as exc:
+                return _parse_json_object(content)
+            except ValueError as exc:
                 last_error = exc
-                continue
-            self._cache.set(cache_key, parsed)
-            return parsed  # type: ignore[no-any-return]
 
         raise JudgeError(
             f"judge ({self.model}) returned non-JSON output {_MAX_ATTEMPTS} times in a row: {last_error}"
@@ -61,7 +77,7 @@ class JudgeClient:
 
         try:
             response = litellm.completion(
-                model=self.model,
+                **self.llm.call_kwargs(),
                 messages=[
                     {"role": "system", "content": f"Respond with JSON only, matching this shape: {schema_hint}"},
                     {"role": "user", "content": prompt},
@@ -84,6 +100,24 @@ class JudgeClient:
         return content  # type: ignore[no-any-return]
 
 
-def _request_hash(model: str, prompt: str, schema_hint: str) -> str:
-    payload = json.dumps({"model": model, "prompt": prompt, "schema_hint": schema_hint}, sort_keys=True)
+def _parse_json_object(content: str) -> dict[str, Any]:
+    """Not every provider honors JSON mode exactly: some wrap the object in
+    a Markdown code fence or add a sentence around it."""
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        start, end = content.find("{"), content.rfind("}")
+        if start == -1 or end < start:
+            raise
+        parsed = json.loads(content[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError(f"expected a JSON object, got {type(parsed).__name__}")  # noqa: TRY004 -- caught with JSONDecodeError
+    return parsed
+
+
+def _request_hash(llm: ResolvedModel, prompt: str, schema_hint: str) -> str:
+    request = {"model": llm.model, "prompt": prompt, "schema_hint": schema_hint}
+    if llm.base_url is not None:  # same model name, possibly a different server
+        request["base_url"] = llm.base_url
+    payload = json.dumps(request, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()

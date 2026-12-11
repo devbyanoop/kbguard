@@ -2,10 +2,12 @@ import json
 from pathlib import Path
 
 import chromadb
+import pytest
 from typer.testing import CliRunner
 
-from kbguard.cli import app
-from kbguard.ingest.snapshot import SnapshotReader
+from kbguard.cli import _collect_history, _resolve_snapshot_path, app
+from kbguard.ingest.snapshot import SnapshotReader, SnapshotWriter
+from kbguard.report.results import ScanResults
 
 runner = CliRunner()
 
@@ -176,3 +178,31 @@ def test_scan_invalid_config_fails_cleanly(tmp_path: Path, monkeypatch) -> None:
 
     assert result.exit_code == 1
     assert "Traceback" not in result.output
+
+
+def _write_snapshot(snapshot_id: str, collection: str) -> None:
+    path = Path(".kbguard") / "snapshots" / snapshot_id
+    writer = SnapshotWriter(path, collection=collection, adapter_name="chroma", embedding_model="fake")
+    snapshot = writer.close()
+    ScanResults(snapshot=snapshot, health=100, findings=[]).to_json(path / "results.json")
+
+
+def test_snapshot_lookup_ignores_collections_that_merely_share_a_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_snapshot("2026-01-01T00-00-00_docs", "docs")
+    _write_snapshot("2026-02-01T00-00-00_api_docs", "api_docs")  # newer, different collection
+
+    assert _resolve_snapshot_path("docs", None).name == "2026-01-01T00-00-00_docs"
+    assert [r.snapshot.collection for r in _collect_history("docs")] == ["docs"]
+
+
+def test_snapshot_lookup_errors_when_only_another_collection_matches_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_snapshot("2026-02-01T00-00-00_api_docs", "api_docs")
+
+    with pytest.raises(FileNotFoundError, match="docs"):
+        _resolve_snapshot_path("docs", None)

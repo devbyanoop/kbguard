@@ -4,7 +4,7 @@ from typing import Any
 from kbguard.checks.base import CheckContext
 from kbguard.checks.contradictions import ContradictionsCheck, ContradictionsCheckError
 from kbguard.config import ContradictionsCheckConfig
-from kbguard.ingest.snapshot import SnapshotReader, SnapshotWriter
+from kbguard.ingest.snapshot import SnapshotReader, SnapshotWriter, append_findings
 from kbguard.models import Chunk
 
 
@@ -252,3 +252,37 @@ def test_against_real_example_corpus(tmp_path: Path) -> None:
     # judge -- the whole point of clustering + subject/value/source
     # narrowing before any LLM call.
     assert len(judge.calls) == 1
+
+
+_TWO_VALUES = _chunk(
+    "warranty-two",
+    "All electronics have a 2-year warranty. Refurbished electronics have a 3-year warranty.",
+    [0.95, 0.312],
+    source="product-faq",
+)
+
+
+def test_two_conflicting_values_between_the_same_chunks_yield_one_finding(tmp_path: Path) -> None:
+    judge = _FakeJudge(conflict=True)
+    reader = _snapshot(tmp_path, [_WARRANTY_A, _TWO_VALUES])
+
+    findings = _run(reader, judge)
+
+    assert len(findings) == 1
+    assert len(judge.calls) == 1  # already confirmed, no need to pay for the second pair
+    append_findings(tmp_path / "snap", findings)  # used to raise SnapshotError
+
+
+def test_later_pair_is_still_judged_when_the_first_is_not_a_conflict(tmp_path: Path) -> None:
+    class _SecondCallConflicts(_FakeJudge):
+        def ask_json(self, prompt: str, schema_hint: str) -> dict[str, Any]:
+            self.calls.append((prompt, schema_hint))
+            return {"conflict": len(self.calls) == 2, "explanation": "fake"}
+
+    judge = _SecondCallConflicts()
+    reader = _snapshot(tmp_path, [_WARRANTY_A, _TWO_VALUES])
+
+    findings = _run(reader, judge)
+
+    assert len(judge.calls) == 2
+    assert len(findings) == 1

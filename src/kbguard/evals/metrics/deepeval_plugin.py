@@ -1,6 +1,7 @@
 from typing import Any, Literal
 
 from kbguard.checks.base import JudgeLike
+from kbguard.judge.providers import ResolvedModel, resolved_model_of
 from kbguard.models import EvalResult
 
 
@@ -10,7 +11,7 @@ def _cause(passed: bool) -> Literal["generation", "none"]:
     return "none" if passed else "generation"
 
 
-def _build_litellm_deepeval_model(model: str) -> Any:
+def _build_litellm_deepeval_model(llm: ResolvedModel) -> Any:
     """Builds a real `DeepEvalBaseLLM` wrapping kbguard's pinned model via
     litellm. Must be a genuine subclass instance, not a composition
     wrapper — deepeval's metrics do `isinstance(model, DeepEvalBaseLLM)`,
@@ -19,7 +20,7 @@ def _build_litellm_deepeval_model(model: str) -> Any:
     """
     from deepeval.models.base_model import DeepEvalBaseLLM
 
-    model_name = model
+    model_name = llm.model
 
     class _Impl(DeepEvalBaseLLM):  # type: ignore[misc]  # deepeval.* is follow_imports="skip", so this resolves to Any
         def __init__(self) -> None:
@@ -31,14 +32,14 @@ def _build_litellm_deepeval_model(model: str) -> Any:
         def generate(self, prompt: str, *args: Any, **kwargs: Any) -> str:
             import litellm
 
-            response = litellm.completion(model=model_name, messages=[{"role": "user", "content": prompt}])
+            response = litellm.completion(**llm.call_kwargs(), messages=[{"role": "user", "content": prompt}])
             content: str = response.choices[0].message.content
             return content
 
         async def a_generate(self, prompt: str, *args: Any, **kwargs: Any) -> str:
             import litellm
 
-            response = await litellm.acompletion(model=model_name, messages=[{"role": "user", "content": prompt}])
+            response = await litellm.acompletion(**llm.call_kwargs(), messages=[{"role": "user", "content": prompt}])
             content: str = response.choices[0].message.content
             return content
 
@@ -75,7 +76,7 @@ class DeepevalFaithfulness:
         if self._built_for_model != judge.model:
             from deepeval.metrics import FaithfulnessMetric
 
-            self._metric = FaithfulnessMetric(model=_build_litellm_deepeval_model(judge.model), async_mode=False)
+            self._metric = FaithfulnessMetric(model=_build_litellm_deepeval_model(resolved_model_of(judge)), async_mode=False)
             self._built_for_model = judge.model
         return self._metric
 
@@ -99,7 +100,7 @@ class DeepevalAnswerRelevancy:
         if self._built_for_model != judge.model:
             from deepeval.metrics import AnswerRelevancyMetric
 
-            self._metric = AnswerRelevancyMetric(model=_build_litellm_deepeval_model(judge.model), async_mode=False)
+            self._metric = AnswerRelevancyMetric(model=_build_litellm_deepeval_model(resolved_model_of(judge)), async_mode=False)
             self._built_for_model = judge.model
         return self._metric
 
@@ -123,7 +124,7 @@ class DeepevalContextualPrecision:
         if self._built_for_model != judge.model:
             from deepeval.metrics import ContextualPrecisionMetric
 
-            self._metric = ContextualPrecisionMetric(model=_build_litellm_deepeval_model(judge.model), async_mode=False)
+            self._metric = ContextualPrecisionMetric(model=_build_litellm_deepeval_model(resolved_model_of(judge)), async_mode=False)
             self._built_for_model = judge.model
         return self._metric
 
@@ -151,7 +152,7 @@ class DeepevalContextualRecall:
         if self._built_for_model != judge.model:
             from deepeval.metrics import ContextualRecallMetric
 
-            self._metric = ContextualRecallMetric(model=_build_litellm_deepeval_model(judge.model), async_mode=False)
+            self._metric = ContextualRecallMetric(model=_build_litellm_deepeval_model(resolved_model_of(judge)), async_mode=False)
             self._built_for_model = judge.model
         return self._metric
 

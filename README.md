@@ -69,6 +69,23 @@ Open `report.html` in the printed snapshot directory — you'll see a health sco
 
 Pointing this at your own store is a config change, not a code change — set `store.adapter` and `store.settings` in `kbguard.yaml` to your real vector database and rerun `kbguard scan`.
 
+## Choosing an LLM provider
+
+The checks that use an LLM (`contradictions`, golden-set generation, answer-quality metrics) work with OpenAI, Claude, Groq or a local Ollama model. Install the `litellm` extra, pick a provider in `kbguard.yaml`:
+
+```yaml
+judge:
+  provider: anthropic   # openai | anthropic | groq | ollama
+```
+
+put its key in `.env` or your shell (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`; Ollama needs none), and check it works:
+
+```bash
+kbguard doctor
+```
+
+See [Judge & calibration](docs/guide/evals/judge-and-calibration.md) for default models and other providers.
+
 ## Documentation
 
 Full guide (configuration, every check, every adapter, evals, judge calibration, CI integration) lives under [`docs/`](docs/) — build it locally with `mkdocs serve`, or browse the Markdown directly on GitHub.

@@ -42,5 +42,6 @@ def answer(question: str) -> dict[str, Any]:
             {"role": "user", "content": f"Context:\n{chr(10).join(contexts)}\n\nQuestion: {question}"},
         ],
         temperature=0.0,
+        drop_params=True,  # newer Claude and GPT-5 models reject temperature
     )
     return {"answer": response.choices[0].message.content, "contexts": contexts}

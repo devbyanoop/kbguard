@@ -96,6 +96,7 @@ class ContradictionsCheck:
         vectors_by_id = dict(snapshot.vectors())
         clusters = _cluster_by_embedding(chunks, vectors_by_id)
 
+        reported: set[str] = set()
         for cluster in clusters:
             if len(cluster) < 2:
                 continue
@@ -104,8 +105,15 @@ class ContradictionsCheck:
                 facts.extend(_extract_facts(chunks[chunk_id], config.types, nlp))
 
             for fact_a, fact_b in _candidate_pairs(facts):
+                # Two chunks can disagree on the same subject through
+                # several value pairs; that's one finding (one fingerprint),
+                # so once confirmed, don't judge the rest.
+                fingerprint = _fingerprint(fact_a, fact_b)
+                if fingerprint in reported:
+                    continue
                 finding = _confirm(fact_a, fact_b, chunks, ctx.judge, config.severity)
                 if finding is not None:
+                    reported.add(fingerprint)
                     yield finding
 
 
@@ -283,6 +291,13 @@ def _candidate_pairs(facts: list[_Fact]) -> list[tuple[_Fact, _Fact]]:
 _SCHEMA_HINT = '{"conflict": bool, "explanation": str}'
 
 
+def _fingerprint(fact_a: _Fact, fact_b: _Fact) -> str:
+    assert fact_a.subject is not None  # _candidate_pairs only pairs facts with a subject
+    return compute_fingerprint(
+        "contradictions", [fact_a.chunk_id, fact_b.chunk_id], identity_keys=[fact_a.fact_type, fact_a.subject]
+    )
+
+
 def _confirm(
     fact_a: _Fact, fact_b: _Fact, chunks: dict[str, Chunk], judge: JudgeLike, base_severity: Severity
 ) -> Finding | None:
@@ -318,7 +333,5 @@ def _confirm(
             "value_b": fact_b.raw_text,
             "explanation": response.get("explanation"),
         },
-        fingerprint=compute_fingerprint(
-            "contradictions", [fact_a.chunk_id, fact_b.chunk_id], identity_keys=[fact_a.fact_type, fact_a.subject]
-        ),
+        fingerprint=_fingerprint(fact_a, fact_b),
     )

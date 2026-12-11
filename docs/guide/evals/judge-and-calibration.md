@@ -7,20 +7,49 @@
 
 kbguard uses an LLM as a judge in a few places (confirming contradictions, scoring some answer metrics). Trusting a judge's yes/no call without checking its actual accuracy would be exactly the kind of unverified-automation mistake kbguard exists to catch in *your* system — so the judge doesn't get a pass either.
 
+## Choosing a provider
+
+```yaml
+judge:
+  provider: anthropic
+  model: claude-sonnet-5-5   # optional
+```
+
+| `provider` | Default model | API key variable |
+| --- | --- | --- |
+| `openai` | `gpt-4o-mini` | `OPENAI_API_KEY` |
+| `anthropic` | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` |
+| `groq` | `qwen/qwen3.8-27b` | `GROQ_API_KEY` |
+| `ollama` | `llama3` | none (runs locally) |
+
+Any other provider litellm supports works by leaving `provider` out and giving the full model string, e.g. `model: xai/grok-4.5`.
+
+Put the key in your shell or in a `.env` file, then run `kbguard doctor` to confirm it works. To try a different model for one run, without editing the file:
+
+```bash
+kbguard scan --collection demo --provider openai
+```
+
+Calibration belongs to one model. After switching, run `kbguard calibrate` again before `kbguard eval` will trust the new judge.
+
+Claude users who need embeddings: Anthropic has no embeddings API, so keep the default local `sentence-transformers` model.
+
 ## `JudgeClient` (built)
 
 One `JudgeClient` (`judge/client.py`), used by contradiction confirmation and answer metrics that accept a custom LLM:
 
 ```python
 class JudgeClient:
-    def __init__(self, model: str, cache: JudgeCache) -> None: ...
+    def __init__(self, model: str, cache: JudgeCache, *, api_key_env=None, base_url=None) -> None: ...
     def ask_json(self, prompt: str, schema_hint: str) -> dict: ...
 ```
 
 - **Provider-neutral** via `litellm`'s model-string routing — `gpt-4o-mini`, `anthropic/claude-3-5-sonnet-...`, or a local `ollama/llama3` all use the same call shape. `litellm` is only imported on an actual call (not at import time), so constructing a `JudgeClient` — or hitting its cache on a repeat request — never requires the `litellm` extra to be installed.
-- **JSON-only outputs**, requested via `response_format={"type": "json_object"}` (confirmed to be a parameter litellm maps for Ollama models too, not just hosted APIs — so this works the same way locally). litellm doesn't itself enforce valid JSON when a provider ignores the hint, so `ask_json` still parses and validates the response itself regardless.
+- **JSON-only outputs**, requested via `response_format={"type": "json_object"}` (confirmed to be a parameter litellm maps for Ollama models too, not just hosted APIs — so this works the same way locally). litellm doesn't itself enforce valid JSON when a provider ignores the hint, so `ask_json` still parses and validates the response itself regardless, including when the object comes wrapped in a Markdown code fence or a sentence of text.
+- **Parameters a model rejects are dropped.** The judge asks for `temperature=0`; newer Claude and GPT-5 models don't accept it, so it is left out for them. Their verdicts can vary more between runs, which is one more reason to calibrate.
+- **Rate limits and timeouts are retried** with backoff, up to 3 times.
 - **Exactly one retry** on a malformed response (2 attempts total) — not a silent fallback to `None`. A judge that's still returning non-JSON after the retry raises `JudgeError`, so a persistently broken judge surfaces as a clear error rather than a `None` propagating confusingly downstream.
-- **Cached by request hash** (`sha256` of model + prompt + schema hint) in a `JudgeCache`, a small sqlite file living inside one snapshot's own directory.
+- **Cached by request hash** (`sha256` of model + prompt + schema hint, plus `base_url` if set) in a `JudgeCache`, a small sqlite file living inside one snapshot's own directory.
 
 !!! note "The cache is scoped to one snapshot, not across separate scans"
     Each `kbguard scan` run writes a new, differently-named snapshot directory (see `cli.py`) — so a second scan always starts with a cold judge cache; it does **not** make re-scanning unchanged data free of new LLM calls. What it does buy: running checks, `report`, or `diff` more than once against the *same* already-written snapshot never re-pays for a judge call it already made — e.g. iterating on a report template, or re-running `contradictions` after tuning an unrelated threshold, costs zero additional judge calls. This is narrower than the architecture spec's section 10 wording ("cached ... in the snapshot") might suggest at a glance, and is called out explicitly here rather than left implied.
