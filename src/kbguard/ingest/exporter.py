@@ -1,9 +1,12 @@
 from collections.abc import Callable, Iterator
 
 from kbguard.adapters.base import VectorStoreAdapter
-from kbguard.ingest.embeddings import embed_chunk
+from kbguard.ingest.embeddings import embed_chunks
 from kbguard.ingest.metadata import apply_metadata_map, validate_metadata_map
 from kbguard.models import Chunk
+
+# Chunks embedded per embedder call. Small enough for hosted APIs' limits.
+_EMBED_BATCH_SIZE = 64
 
 
 def export_chunks(
@@ -34,7 +37,11 @@ def _export_chunks(
     embedder: Callable[[str], list[float]],
     reuse_stored: bool,
 ) -> Iterator[Chunk]:
+    batch: list[Chunk] = []
     for chunk in chunks:
-        chunk = apply_metadata_map(chunk, metadata_map)
-        chunk = embed_chunk(chunk, embedder, reuse_stored)
-        yield chunk
+        batch.append(apply_metadata_map(chunk, metadata_map))
+        if len(batch) == _EMBED_BATCH_SIZE:
+            yield from embed_chunks(batch, embedder, reuse_stored)
+            batch = []
+    if batch:
+        yield from embed_chunks(batch, embedder, reuse_stored)

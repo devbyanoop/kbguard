@@ -103,3 +103,29 @@ def test_export_chunks_reuses_stored_embedding_without_calling_embedder() -> Non
     assert results[0].embedding == [9.0, 9.0]  # untouched
     assert results[1].embedding == [1.0, 1.0]  # computed
     assert calls == ["text for 2"]  # embedder called once, only for chunk 2
+
+
+class _BatchingEmbedder:
+    def __init__(self) -> None:
+        self.batches: list[list[str]] = []
+
+    def __call__(self, text: str) -> list[float]:
+        raise AssertionError("export should embed in batches")
+
+    def many(self, texts: list[str]) -> list[list[float]]:
+        self.batches.append(texts)
+        return [[float(len(self.batches)), float(i)] for i in range(len(texts))]
+
+
+def test_export_chunks_embeds_in_batches_and_keeps_order() -> None:
+    raw_chunks = [_raw_chunk(str(i), "doc") for i in range(150)]
+    # One already has a vector, so it must not be sent to the embedder.
+    raw_chunks[3] = _raw_chunk("3", "doc", embedding=[9.0, 9.0])
+    embedder = _BatchingEmbedder()
+
+    results = list(export_chunks(_FakeAdapter(raw_chunks), "demo", {}, embedder))
+
+    assert [c.id for c in results] == [str(i) for i in range(150)]
+    assert [len(batch) for batch in embedder.batches] == [63, 64, 22]
+    assert results[3].embedding == [9.0, 9.0]
+    assert results[4].embedding == [1.0, 3.0]  # 4th text of the first batch

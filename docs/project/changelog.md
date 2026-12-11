@@ -5,6 +5,7 @@ All notable changes to kbguard are recorded here, following [Keep a Changelog](h
 ## [Unreleased]
 
 ### Changed
+- Chunks that need an embedding are now embedded 64 at a time instead of one by one.
 - `contradictions` and `golden generate` make up to 4 judge calls at once (`judge.concurrency`).
 - The judge cache is now one file, `.kbguard/judge_cache.sqlite`, instead of one per snapshot, so re-scanning unchanged content makes no new LLM calls.
 

@@ -115,3 +115,41 @@ def test_litellm_embedder_missing_library_raises_clear_error(monkeypatch: pytest
 
     with pytest.raises(EmbeddingError, match="litellm"):
         embedder("hello")
+
+
+def test_litellm_embedder_sends_a_batch_in_one_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def embedding(model: str, input: list[str]) -> dict:
+        calls.append(input)
+        return {"data": [{"embedding": [float(len(text))]} for text in input]}
+
+    module = types.ModuleType("litellm")
+    module.embedding = embedding  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+    embedder = get_embedder(EmbeddingsConfig(provider="litellm", model="m"))
+
+    assert embedder.many(["a", "bbb"]) == [[1.0], [3.0]]
+    assert calls == [["a", "bbb"]]
+
+
+def test_sentence_transformers_embedder_encodes_a_batch_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+
+    class _Model:
+        def __init__(self, name: str) -> None:
+            pass
+
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            calls.append(texts)
+            return [[float(len(text))] for text in texts]
+
+    module = types.ModuleType("sentence_transformers")
+    module.SentenceTransformer = _Model  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
+    embedder = get_embedder(EmbeddingsConfig())
+
+    assert embedder.many(["a", "bbb"]) == [[1.0], [3.0]]
+    assert calls == [["a", "bbb"]]
