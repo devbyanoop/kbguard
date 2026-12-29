@@ -5,7 +5,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![CI](https://github.com/devbyanoop/kbguard/actions/workflows/kbguard.yml/badge.svg)](https://github.com/devbyanoop/kbguard/actions/workflows/kbguard.yml)
-[![Status: v0.1 complete](https://img.shields.io/badge/status-v0.1%20complete-brightgreen.svg)](docs/project/roadmap.md)
+[![Status: v0.1 complete](https://img.shields.io/badge/status-v0.2-brightgreen.svg)](docs/project/roadmap.md)
 
 ## The problem
 
@@ -103,7 +103,7 @@ Full guide (configuration, every check, every adapter, evals, judge calibration,
 
 ## Project status
 
-Every check, every adapter, and the full evals/calibration/diff/CI pipeline are complete and have been verified against real vector databases and a real LLM provider, not just mocks. Packaging has been verified against a real clean-venv install from the built wheel, and this README and the rest of the docs site are filled in end to end. [Published on PyPI](https://pypi.org/project/kbguard/) as `0.1.1`. See [Roadmap & status](docs/project/roadmap.md) for the exact current state.
+Every check, every adapter, and the full evals/calibration/diff/CI pipeline are complete and have been verified against real vector databases and a real LLM provider, not just mocks. Packaging has been verified against a real clean-venv install from the built wheel, and this README and the rest of the docs site are filled in end to end. [Published on PyPI](https://pypi.org/project/kbguard/). The LLM provider settings added in 0.2.0 are tested against fake providers, not yet with a live call. See [Roadmap & status](docs/project/roadmap.md) for the exact current state.
 
 ## Contributing
 

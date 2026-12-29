@@ -2,7 +2,9 @@
 
 All notable changes to kbguard are recorded here, following [Keep a Changelog](https://keepachangelog.com/) conventions.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
+
+Choose your LLM provider, four bug fixes, and cheaper, faster scans. The new provider settings are tested against fake providers; they have not yet been verified with a live LLM call.
 
 ### Changed
 - `contradictions` groups chunks by similarity with vectorized math, which is much faster on large collections.

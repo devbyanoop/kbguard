@@ -4,7 +4,7 @@ This walks through a real `kbguard scan`, using the bundled example corpus (`exa
 
 ## 1. Install
 
-Follow [Installation](installation.md) first (`pip install -e ".[dev,chroma]"` from a cloned checkout — kbguard isn't on PyPI yet).
+Follow [Installation](installation.md) first (`pip install -e ".[dev,chroma]"` from a cloned checkout, or `pip install "kbguard[chroma,dedup,nlp]"` from PyPI — the example corpus itself lives in the repository).
 
 ## 2. Seed the example corpus
 
