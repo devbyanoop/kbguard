@@ -38,6 +38,7 @@ checks:
   stale_versions: {enabled: true}
   chunking_damage: {min_tokens: 40, max_tokens: 800, required_metadata: [source]}
   contradictions: {enabled: true, types: [number, date, money, percent, duration]}
+  pii_secrets: {enabled: true, allow: ['support@acme\.io']}
 
 health:
   duplicates: 0.15
@@ -93,7 +94,7 @@ A mapping from kbguard's standard `Chunk` fields (`source`, `version`, `updated_
 
 ### `checks`
 
-Each of `duplicates`, `stale_versions`, `chunking_damage` has `enabled: bool = true`; `contradictions` has `enabled: bool = false` (see [Contradictions](checks/contradictions.md) for why it's the one exception) — plus a `severity` override and check-specific tuning fields (shown in the full example above) on all four. Defaults mostly follow the original architecture spec, with one correction made after measuring against real data: `duplicates.minhash_jaccard` is `0.3`, not the spec's original `0.9` — see [Duplicates](checks/duplicates.md) for why. `chunking_damage.required_metadata` defaults to `[]` (flags nothing) until you list the fields you actually require; see [Chunking damage](checks/chunking-damage.md) for why its example-corpus config overrides `min_tokens` to `10`.
+Each of `duplicates`, `stale_versions`, `chunking_damage`, [`pii_secrets`](checks/pii-secrets.md) has `enabled: bool = true`; `contradictions` has `enabled: bool = false` (see [Contradictions](checks/contradictions.md) for why it's the one exception) — plus a `severity` override and check-specific tuning fields (shown in the full example above) on all four. Defaults mostly follow the original architecture spec, with one correction made after measuring against real data: `duplicates.minhash_jaccard` is `0.3`, not the spec's original `0.9` — see [Duplicates](checks/duplicates.md) for why. `chunking_damage.required_metadata` defaults to `[]` (flags nothing) until you list the fields you actually require; see [Chunking damage](checks/chunking-damage.md) for why its example-corpus config overrides `min_tokens` to `10`.
 
 ### `health` (optional)
 

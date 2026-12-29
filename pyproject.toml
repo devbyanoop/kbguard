@@ -133,6 +133,7 @@ duplicates = "kbguard.checks.duplicates:DuplicatesCheck"
 stale_versions = "kbguard.checks.stale_versions:StaleVersionsCheck"
 chunking_damage = "kbguard.checks.chunking_damage:ChunkingDamageCheck"
 contradictions = "kbguard.checks.contradictions:ContradictionsCheck"
+pii_secrets = "kbguard.checks.pii_secrets:PiiSecretsCheck"
 
 [project.scripts]
 kbguard = "kbguard.cli:app"

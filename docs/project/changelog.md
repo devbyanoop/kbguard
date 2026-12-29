@@ -2,6 +2,14 @@
 
 All notable changes to kbguard are recorded here, following [Keep a Changelog](https://keepachangelog.com/) conventions.
 
+## [Unreleased]
+
+### Added
+- `pii_secrets` check: finds credentials and personal data stored in chunks, using pattern matching only. Matched values are masked in findings and report snippets. It does not change the health score.
+
+### Changed
+- `pii_secrets` is **on by default**, so the first scan after upgrading may report new findings, and `diff` against an older baseline may fail on them. Set `checks.pii_secrets.enabled: false` to turn it off.
+
 ## [0.2.0] - 2026-12-29
 
 Choose your LLM provider, four bug fixes, and cheaper, faster scans. The new provider settings are tested against fake providers; they have not yet been verified with a live LLM call.

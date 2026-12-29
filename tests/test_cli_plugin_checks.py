@@ -96,3 +96,26 @@ def test_a_builtin_check_cannot_be_listed_as_a_plugin(tmp_path: Path) -> None:
 
     assert code == 1
     assert "built-in" in output
+
+
+def test_secrets_never_reach_results_or_report(tmp_path: Path) -> None:
+    secret = "AKIA" + "ABCDEFGH12345678"
+    store = tmp_path / "chroma"
+    client = chromadb.PersistentClient(path=str(store))
+    client.get_or_create_collection("demo", embedding_function=None).upsert(
+        ids=["a"], documents=[f"deploy with {secret}"], embeddings=[[1.0, 0.0]]
+    )
+    config = tmp_path / "kbguard.yaml"
+    config.write_text(
+        f"store:\n  adapter: chroma\n  settings: {{path: '{store.as_posix()}'}}\n  collection: demo\n",
+        encoding="utf-8",
+    )
+    from kbguard.cli import app
+
+    result = CliRunner().invoke(app, ["scan", "--collection", "demo", "--config", str(config)])
+
+    assert result.exit_code == 0, result.output
+    assert "pii_secrets" in {f["check"] for f in _findings(tmp_path)}
+    for output in (tmp_path / ".kbguard" / "snapshots").glob("*/*"):
+        if output.suffix in (".json", ".html"):
+            assert secret not in output.read_text(encoding="utf-8"), output.name

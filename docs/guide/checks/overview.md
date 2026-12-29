@@ -15,7 +15,7 @@ class Check(Protocol):
 
 Like adapters, checks are **plugins**, discoverable via the same `importlib.metadata` entry-point mechanism (`kbguard.checks` group, `kbguard.registry.load_check`/`list_available("checks")`) — so a third-party check is also "one file," no different in status from a built-in one. This also keeps an optional, heavy dependency honestly optional: `checks/duplicates.py` imports `faiss`/`datasketch` at module level, but that module is only ever imported the moment `load_check("duplicates")` actually runs — confirmed directly: importing `kbguard.registry` and even an adapter pulls in neither library; only loading the duplicates check does.
 
-## Checks (v0.1)
+## Checks
 
 | Check | Catches | Status |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ Like adapters, checks are **plugins**, discoverable via the same `importlib.meta
 | [Stale versions](stale-versions.md) | Superseded document versions still live in the store | Done |
 | [Chunking damage](chunking-damage.md) | Cut tables, orphan headings, broken sentences, oversized/undersized chunks, encoding noise | Done |
 | [Contradictions](contradictions.md) | Conflicting numbers, dates, money, percentages, durations across sources | Done |
+| [PII and secrets](pii-secrets.md) | Credentials and personal data stored in chunks | Done |
 
 Dead-content, coverage-gap, and citation checks are explicitly **out of scope for v0.1** and planned for a later release.
 
@@ -32,4 +33,4 @@ Every `Finding` carries a `fingerprint` — a stable hash of the check name, the
 
 ## contradictions needs a judge — and is off by default until you set one
 
-Unlike the other three checks, `contradictions` can't do anything at all without a configured LLM judge: every candidate pair is judge-confirmed before being reported, never reported unconfirmed (see [Contradictions](contradictions.md)). So `checks.contradictions.enabled` defaults to `false` — the only one of the four that does — matching this project's "judge-dependent features stay off until `judge:` is actually configured" principle (see [Configuration](../configuration.md)). Enabling it without a `judge:` section raises a clear `ContradictionsCheckError` at scan time, not a silent no-op.
+Unlike the other checks, `contradictions` can't do anything at all without a configured LLM judge: every candidate pair is judge-confirmed before being reported, never reported unconfirmed (see [Contradictions](contradictions.md)). So `checks.contradictions.enabled` defaults to `false` — the only check that does — matching this project's "judge-dependent features stay off until `judge:` is actually configured" principle (see [Configuration](../configuration.md)). Enabling it without a `judge:` section raises a clear `ContradictionsCheckError` at scan time, not a silent no-op.

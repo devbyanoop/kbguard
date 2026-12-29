@@ -22,6 +22,7 @@ kbguard is built around closing both gaps: a set of deterministic and LLM-assist
   - **`duplicates`** — exact and near-duplicate content (cosine + MinHash Jaccard, both signals required to agree)
   - **`stale_versions`** — superseded document versions still live in the store, escalated if a self-retrieval probe shows both old and new versions surfacing together
   - **`chunking_damage`** — six deterministic rules: undersized chunks, split tables, orphan headings, broken sentences, missing required metadata, encoding noise
+  - **`pii_secrets`** — API keys, private keys, passwords, emails, card numbers and other personal data stored in chunks, masked in the report ([details](docs/guide/checks/pii-secrets.md))
   - **`contradictions`** — numeric/date/money/percent/duration facts extracted and cross-checked for genuine conflicts, confirmed by an LLM judge (off by default — opt in once a judge is configured)
   
   Produces a health score (0–100) and an HTML/JSON report.

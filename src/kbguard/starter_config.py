@@ -69,5 +69,6 @@ checks:
   stale_versions: {{enabled: true}}
   chunking_damage: {{enabled: true}}
   contradictions: {{enabled: {contradictions}}}
+  pii_secrets: {{enabled: true}}   # secrets and personal data; no LLM needed
 
 {judge}"""

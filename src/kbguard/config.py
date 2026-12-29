@@ -1,9 +1,10 @@
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from kbguard.models import Severity
 
@@ -78,6 +79,32 @@ class ContradictionsCheckConfig(_StrictModel):
     severity: Severity = "error"
 
 
+PiiType = Literal[
+    "private_key", "aws_access_key", "github_token", "llm_api_key", "google_api_key", "slack_token",
+    "stripe_key", "jwt", "url_password", "assigned_secret", "email", "iban", "credit_card", "us_ssn", "phone",
+]
+
+
+class PiiSecretsCheckConfig(_StrictModel):
+    enabled: bool = True
+    severity: Severity = "warn"  # personal data
+    secret_severity: Severity = "error"  # credentials and keys
+    ignore_types: list[PiiType] = Field(default_factory=list)
+    # Regular expressions; a value matching one in full is not reported,
+    # e.g. a public support address.
+    allow: list[str] = Field(default_factory=list)
+
+    @field_validator("allow")
+    @classmethod
+    def _allow_patterns_compile(cls, patterns: list[str]) -> list[str]:
+        for pattern in patterns:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"invalid regular expression {pattern!r}: {exc}") from None
+        return patterns
+
+
 class PluginCheckConfig(BaseModel):
     """Settings for a third-party check. Unknown keys are kept, not
     rejected: only the check itself knows what it accepts."""
@@ -93,6 +120,7 @@ class ChecksConfig(_StrictModel):
     stale_versions: StaleVersionsCheckConfig = StaleVersionsCheckConfig()
     chunking_damage: ChunkingDamageCheckConfig = ChunkingDamageCheckConfig()
     contradictions: ContradictionsCheckConfig = ContradictionsCheckConfig()
+    pii_secrets: PiiSecretsCheckConfig = PiiSecretsCheckConfig()
     # Third-party checks to run, keyed by their registered name.
     plugins: dict[str, PluginCheckConfig] = Field(default_factory=dict)
 

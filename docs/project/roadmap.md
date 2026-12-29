@@ -2,7 +2,7 @@
 
 This page is the single source of truth for "is X actually built yet?" — updated the same day any item's status changes, not retroactively. If a page elsewhere in this guide seems to claim more than this page shows as done, trust this page.
 
-**Last updated:** 2026-12-29 — 0.2.0 prepared: LLM provider selection, bug fixes, and cost and speed work. Not yet published.
+**Last updated:** 2026-12-29 — 0.2.0 prepared: LLM provider selection, bug fixes, and cost and speed work, published to PyPI. The PII and secrets check is built and not yet released.
 
 ## Scaffold
 
@@ -98,11 +98,13 @@ This page is the single source of truth for "is X actually built yet?" — updat
 - [x] **Cost and speed** — judge cache shared across scans, `scan --dry-run`, `judge.max_calls`, parallel judge calls, batched embeddings, vectorized clustering.
 - [x] **Third-party checks in `scan`** and **`kbguard init`**.
 - [ ] **Answer-quality metrics in `eval`** — still run one at a time and aren't covered by `judge.max_calls`.
-- [ ] **Publish 0.2.0 to PyPI.**
+- [x] **Published 0.2.0 to PyPI.**
 
 ## Planned next
 
-PII and secrets check, prompt-injection check, judge model comparison, CI output (PR comment), remediation export, coverage gaps, Weaviate and Milvus adapters.
+- [x] **PII and secrets check** (`pii_secrets`) — built, not yet released.
+
+Still planned: prompt-injection check, judge model comparison, CI output (PR comment), remediation export, coverage gaps, Weaviate and Milvus adapters, a Claude skill for using kbguard.
 
 ## Full internal build plan
 

@@ -7,6 +7,7 @@ of Jinja, so each is testable without rendering HTML.
 from collections import Counter
 from typing import Any
 
+from kbguard.checks.pii_secrets import redact_text
 from kbguard.models import Chunk, Finding
 from kbguard.report.results import ScanResults
 
@@ -21,6 +22,7 @@ _PLAIN_CHECK_LABELS = {
     "stale_versions": "Outdated document versions still present",
     "chunking_damage": "Content formatting / chunking issues",
     "contradictions": "Conflicting facts across documents",
+    "pii_secrets": "Secrets or personal data stored in content",
 }
 
 _TOP_FINDINGS_LIMIT = 8
@@ -33,11 +35,14 @@ def _snippet(text: str) -> str:
     return collapsed[:_SNIPPET_MAX_CHARS].rstrip() + "…"
 
 
-def resolve_chunks(chunk_ids: list[str], chunks_by_id: dict[str, Chunk]) -> list[dict[str, Any]]:
+def resolve_chunks(
+    chunk_ids: list[str], chunks_by_id: dict[str, Chunk], sensitive_ids: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
     """Looks a finding's bare chunk ids up against the snapshot's real
     chunks, so the report shows a title/source/snippet instead of an
     opaque id. `chunks_by_id` can be empty — an unresolved id still
-    renders, just without the extra context."""
+    renders, just without the extra context. Snippets of `sensitive_ids`
+    are redacted before truncation, so a secret is never half shown."""
     resolved = []
     for cid in chunk_ids:
         chunk = chunks_by_id.get(cid)
@@ -49,7 +54,9 @@ def resolve_chunks(chunk_ids: list[str], chunks_by_id: dict[str, Chunk]) -> list
                 "id": cid,
                 "title": chunk.title or chunk.source or cid,
                 "source": chunk.source,
-                "snippet": _snippet(chunk.text) if chunk.text else None,
+                "snippet": _snippet(redact_text(chunk.text) if cid in sensitive_ids else chunk.text)
+                if chunk.text
+                else None,
             }
         )
     return resolved
@@ -74,6 +81,16 @@ def suggested_action(finding: Finding) -> str:
             "Resolve the conflicting fact between these chunks before a user gets two "
             "different answers to the same question."
         )
+    if finding.check == "pii_secrets":
+        if finding.evidence.get("category") == "secret":
+            return (
+                "Revoke or rotate this credential, then remove it from the source document and "
+                "re-ingest — anyone who can query the knowledge base may be able to retrieve it."
+            )
+        return (
+            "Confirm this personal data is meant to be retrievable; if not, remove or mask it "
+            "in the source document and re-ingest."
+        )
     if finding.check == "chunking_damage":
         rule = finding.evidence.get("rule")
         if rule == "size":
@@ -96,8 +113,9 @@ def suggested_action(finding: Finding) -> str:
 def enrich_findings(findings: list[Finding], chunks_by_id: dict[str, Chunk]) -> list[dict[str, Any]]:
     """Flat list, sorted error-first — so scrolling the engineering tab
     hits the highest-priority items before 80 near-identical size warnings."""
+    sensitive = frozenset(cid for f in findings if f.check == "pii_secrets" for cid in f.chunk_ids)
     enriched: list[dict[str, Any]] = [
-        {"finding": f, "chunks": resolve_chunks(f.chunk_ids, chunks_by_id), "action": suggested_action(f)}
+        {"finding": f, "chunks": resolve_chunks(f.chunk_ids, chunks_by_id, sensitive), "action": suggested_action(f)}
         for f in findings
     ]
     enriched.sort(key=lambda e: _SEVERITY_ORDER.get(e["finding"].severity, 99))

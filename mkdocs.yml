@@ -57,6 +57,7 @@ nav:
           - Stale versions: guide/checks/stale-versions.md
           - Chunking damage: guide/checks/chunking-damage.md
           - Contradictions: guide/checks/contradictions.md
+          - PII and secrets: guide/checks/pii-secrets.md
           - Writing a custom check: guide/checks/custom-check.md
       - Evals:
           - Golden sets: guide/evals/golden-sets.md

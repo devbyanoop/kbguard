@@ -1,7 +1,8 @@
 import tempfile
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import typer
 from dotenv import load_dotenv
@@ -11,6 +12,7 @@ from kbguard.adapters.base import AdapterConnectionError, VectorStoreAdapter
 from kbguard.checks.base import CheckContext
 from kbguard.checks.contradictions import ContradictionsCheckError
 from kbguard.checks.duplicates import DuplicatesCheckError
+from kbguard.checks.pii_secrets import redact_text, redact_value
 from kbguard.config import ConfigError, JudgeConfig, KBGuardConfig
 from kbguard.evals.golden import freeze as freeze_golden
 from kbguard.evals.golden import generate as generate_golden
@@ -63,7 +65,7 @@ _METRIC_PLUGINS = {
 }
 
 # Run in this order on every scan, followed by any under checks.plugins.
-_BUILTIN_CHECK_NAMES = ["duplicates", "stale_versions", "chunking_damage", "contradictions"]
+_BUILTIN_CHECK_NAMES = ["duplicates", "stale_versions", "chunking_damage", "contradictions", "pii_secrets"]
 
 
 @app.callback()
@@ -203,6 +205,19 @@ def _run_checks(cfg: KBGuardConfig, adapter: VectorStoreAdapter, collection: str
             concurrency=cfg.judge.concurrency if cfg.judge is not None else 1,
         )
         findings.extend(check.run(reader, ctx))
+
+    pii = cfg.checks.pii_secrets
+    if pii.enabled:
+        # Other checks can quote chunk text, and findings are written to
+        # reports and CI logs.
+        findings = [
+            replace(
+                f,
+                message=redact_text(f.message, pii.allow),
+                evidence=cast(dict[str, Any], redact_value(f.evidence, pii.allow)),
+            )
+            for f in findings
+        ]
 
     if findings:
         append_findings(snapshot_path, findings)
